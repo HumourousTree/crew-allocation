@@ -460,7 +460,7 @@ let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roste
 let storageOK=true;
 let lastAnalysis=[];
 
-const APP_VERSION='2026-11-30.3';
+const APP_VERSION='2026-12-01.1';
 const DEMO_TEXT=`Mon 30th Nov 2026 DEMO (made-up names)
 Alex Demo 7:30a 30 2:00p 6:00a Line
 Sam Sample 8:30a 2:30p 6:00a Sales
@@ -482,6 +482,7 @@ function load(){
   try{ const raw=localStorage.getItem(KEY); if(raw){ const d=JSON.parse(raw); S=Object.assign(S,d); } }catch(e){storageOK=false;}
   S.nick=S.nick||{}; S.staff=S.staff||[];
   S.settings=Object.assign({pmFrom:15*60},S.settings||{});
+  if(!S.dataSince&&Object.values(S.days).some(d=>d.people&&d.people.length)) S.dataSince=Date.now();
   goToday(true);
 }
 function goToday(noRender){
@@ -491,6 +492,7 @@ function goToday(noRender){
 }
 let shownToday=null;
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&todayKey()!==shownToday) goToday(); });
+setInterval(()=>{ if(todayKey()!==shownToday&&S.selected===shownToday) goToday(); },60000);
 function backupNote(){
   const has=Object.values(S.days).some(d=>d.people.length); if(!has) return '';
   const base=Math.max(S.lastBackup||0,S.dataSince||0); if(!base) return '';
