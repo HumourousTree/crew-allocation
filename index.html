@@ -201,7 +201,7 @@ function checkDay(people,pmFrom){
   const by={}; people.forEach(p=>{const k=String(p.name||'').trim().toLowerCase(); if(k&&p.start!=null)(by[k]=by[k]||[]).push(p);});
   Object.values(by).forEach(l=>{ if(l.length>1){ l.sort((a,b)=>a.start-b.start);
     for(let i=1;i<l.length;i++){ if(l[i].start<l[i-1].finish) w.push(l[0].name+' has overlapping shifts.'); else w.push(l[0].name+' appears twice (split shift or cover). Check this is right.'); } } });
-  people.forEach(p=>{ if(p.start!=null&&p.finish!=null&&hoursOf(p)>12) w.push(p.name+' has a shift over 12 hours. Check the times.'); });
+  people.forEach(p=>{ if(p.start!=null&&p.finish!=null&&hoursOf(p)>11) w.push(p.name+' has a shift over 11 hours. Check the times (the Fast Food Award treats more than 11 hours in a day as overtime).'); });
   return w;
 }
 
@@ -456,11 +456,11 @@ if(typeof module!=='undefined') module.exports={extractPdfText,parseTime,fmtCloc
 <script id="ui">
 /* ====================== SCREEN CODE ====================== */
 const KEY='gyg_crew_allocation_v1';
-let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster'};
+let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster',lastBackup:0,dataSince:0};
 let storageOK=true;
 let lastAnalysis=[];
 
-const APP_VERSION='2026-11-30.1';
+const APP_VERSION='2026-11-30.3';
 const DEMO_TEXT=`Mon 30th Nov 2026 DEMO (made-up names)
 Alex Demo 7:30a 30 2:00p 6:00a Line
 Sam Sample 8:30a 2:30p 6:00a Sales
@@ -481,7 +481,21 @@ function todayKey(){ const t=new Date(); return t.getFullYear()+'-'+pad(t.getMon
 function load(){
   try{ const raw=localStorage.getItem(KEY); if(raw){ const d=JSON.parse(raw); S=Object.assign(S,d); } }catch(e){storageOK=false;}
   S.nick=S.nick||{}; S.staff=S.staff||[];
-  if(!S.selected||!S.days[S.selected]){ const ks=Object.keys(S.days).sort(); S.selected=ks.length?(ks.includes(todayKey())?todayKey():ks[0]):todayKey(); S.days[S.selected]=S.days[S.selected]||newDay(); }
+  S.settings=Object.assign({pmFrom:15*60},S.settings||{});
+  goToday(true);
+}
+function goToday(noRender){
+  S.selected=todayKey(); S.days[S.selected]=S.days[S.selected]||newDay();
+  S.tab=S.days[S.selected].people.length?'sheet':'roster';
+  shownToday=S.selected; save(); if(!noRender) render();
+}
+let shownToday=null;
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&todayKey()!==shownToday) goToday(); });
+function backupNote(){
+  const has=Object.values(S.days).some(d=>d.people.length); if(!has) return '';
+  const base=Math.max(S.lastBackup||0,S.dataSince||0); if(!base) return '';
+  const days=Math.floor((Date.now()-base)/86400000);
+  return days>=7?'No backup saved for '+days+' days. Press <b>Save backup</b> at the top and keep the file somewhere safe.':'';
 }
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){storageOK=false;} }
 function newDay(){return {people:[],log:[],history:[],notes:''};}
@@ -508,8 +522,9 @@ function render(){
     <div class="datebox"><button onclick="setDate(shiftDate(S.selected,-1))">&lsaquo;</button>
     <input type="date" id="datepick" value="${S.selected}" onchange="setDate(this.value)">
     <button onclick="setDate(shiftDate(S.selected,1))">&rsaquo;</button>
-    <b>${dl.dow}</b></div>
-    <select onchange="setDate(this.value)" title="Days that have a roster">${keys.map(k=>`<option value="${k}" ${k===S.selected?'selected':''}>${dateLabel(k).dow.slice(0,3)} ${dateLabel(k).dmy} (${S.days[k].people.length})</option>`).join('')}</select>
+    <button onclick="goToday()" title="Jump to today">Today</button>
+    <b>${dl.dow}${S.selected===todayKey()?' (today)':''}</b></div>
+    <select onchange="setDate(this.value)" title="Days that have a roster">${keys.map(k=>`<option value="${k}" ${k===S.selected?'selected':''}>${dateLabel(k).dow.slice(0,3)} ${dateLabel(k).dmy} (${S.days[k].people.length})${S.days[k].people.length&&checkDay(S.days[k].people,S.settings.pmFrom).length?' ⚠':''}</option>`).join('')}</select>
     <span style="flex:1"></span>
     <button class="primary" onclick="doPrint()">Print this day</button>
     <button class="primary" onclick="printWeek()">Print whole week</button>
@@ -517,6 +532,7 @@ function render(){
     <label class="btn">Restore backup<input type="file" accept=".json" style="display:none" onchange="restore(this)"></label>
   </header>`;
   if(!storageOK) h+=`<div class="warn no-print" style="margin:10px 16px">This browser is not letting the app remember data between visits. Use "Save backup" before closing, or open the file in Chrome or Edge.</div>`;
+  { const bn=backupNote(); if(bn) h+=`<div class="warn no-print" style="margin:10px 16px">${bn}</div>`; }
   h+=`<div class="tabs no-print">${[['roster','1. Roster'],['changes','2. Changes'],['sheet','3. Daily sheet'],['help','Help']].map(t=>`<div class="tab ${S.tab===t[0]?'on':''}" onclick="setTab('${t[0]}')">${t[1]}</div>`).join('')}</div><main>`;
   h+= S.tab==='roster'?rosterTab(d): S.tab==='changes'?changesTab(d): S.tab==='sheet'?sheetTab(d): helpTab();
   h+='</main>';
@@ -527,7 +543,9 @@ function render(){
 function rosterTab(d){
   const sorted=[...d.people].sort((a,b)=>(a.start??0)-(b.start??0));
   const sn=shortNames(d.people,S.nick);
-  let h=`<div class="card drop"><h2>Step 1: load the week's roster</h2>
+  let h='';
+  if(S.selected===todayKey()&&!d.people.length) h+=`<div class="warn"><b>No roster loaded for today (${dateLabel(S.selected).dow} ${dateLabel(S.selected).dmy}).</b> Load this week's roster PDF below.</div>`;
+  h+=`<div class="card drop"><h2>Step 1: load the week's roster</h2>
   <div class="muted">Open the roster PDF exported from Tanda (the "Rosters Overview" file from the email). The whole week is read at once and every day gets its own roster.</div>
   <div class="row"><label class="btn primary" style="padding:8px 16px">Choose roster PDF<input type="file" accept=".pdf,application/pdf" style="display:none" onchange="importPdf(this)"></label>
   <span class="muted">Days loaded: ${Object.keys(S.days).filter(k=>S.days[k].people.length).length}</span></div></div>`;
@@ -595,10 +613,17 @@ function sheetTab(d){
   <span class="muted">In the print window choose A4, portrait, and turn off "Headers and footers".</span></div>
   <div class="row">Shifts starting at or after <input id="pmfrom" value="${fmtClock(S.settings.pmFrom)}" style="width:90px" onchange="setPmFrom(this.value)"> go in the PM side.</div>
   <div class="row" style="align-items:flex-start"><b>Extra notes for the sheet:</b><textarea id="notes" style="flex:1;min-height:50px" onchange="day().notes=this.value;save();render()">${esc(d.notes)}</textarea></div></div></div>`;
+  h+=coverageHTML(d);
   h+=`<div class="sheetwrap">${sheetHTML(S.selected)}</div>`;
   return h;
 }
 
+function coverageHTML(d){
+  const real=d.people.filter(p=>p.start!=null&&!/^vacant\b/i.test(p.name)); const counts=[]; let max=0;
+  for(let h=6;h<=23;h++){ const n=real.filter(p=>p.start<(h+1)*60&&p.finish>h*60).length; counts.push(n); if(n>max) max=n; }
+  const cells=counts.map((n,i)=>`<div style="flex:1;text-align:center;background:rgba(200,16,46,${max?(0.08+0.55*n/max).toFixed(2):0});border:1px solid #eee;padding:3px 0"><div style="font-size:10px;color:#555">${6+i}</div><b>${n}</b></div>`).join('');
+  return `<div class="card no-print"><h2>Crew on, by hour</h2><div style="display:flex">${cells}</div><div class="muted">People rostered in each hour (6 = 6am to 7am). Vacant shifts are not counted.</div></div>`;
+}
 function sheetHTML(key){
   const d=S.days[key]; const dl=dateLabel(key); const sn=shortNames(d.people,S.nick);
   const alloc=buildAllocation(d.people,S.settings.pmFrom);
@@ -633,6 +658,7 @@ function sheetHTML(key){
 
 function helpTab(){
   return `<div class="card"><h2>How to use</h2><ol style="line-height:1.7">
+  <li>The app opens on <b>today's</b> date by itself. If today's roster is loaded you land on the sheet ready to print. Use the <b>Today</b> button to jump back.</li>
   <li><b>Roster tab:</b> press <b>Choose roster PDF</b> and pick the Tanda "Rosters Overview" PDF from the email. The whole week loads at once. If a PDF will not read, copy and paste its text instead.</li>
   <li><b>Changes tab:</b> when someone can't work, swaps or covers, paste the chat message and press Read messages, or use the quick change boxes. Everything is logged and shown in the Notes box on the sheet. "Undo last change" steps back.</li>
   <li><b>Daily sheet tab:</b> check the warnings (for example an unfilled "Vacant" shift), then press Print this day, or <b>Print whole week</b> for one page per day. It fills the AM / PM boxes, shift times, and break columns for you. People whose shift was changed that day show in bold.</li>
@@ -677,10 +703,12 @@ function importPaste(text){
   const edited=target.filter(k=>S.days[k]&&S.days[k].log.some(l=>!/^Roster imported|^Undo/.test(l.text)));
   if(edited.length&&!confirm('These days already have manual changes (cover, swaps, edits): '+edited.map(k=>dateLabel(k).dmy).join(', ')+'.\nReading the roster again replaces them. Continue?')) return;
   let msg=[];
-  const put=(k,list)=>{ S.days[k]=S.days[k]||newDay(); const d=S.days[k]; snapshot(d); if(mode==='replace'||dates.length){ d.people=list; d.removed=[]; d.log=[]; } else d.people=d.people.concat(list); addLog(d,'Roster imported ('+list.length+' people).'); remember(d); msg.push(dateLabel(k).dow.slice(0,3)+' '+dateLabel(k).dmy+': '+list.length+' people'); };
+  const diffTxt=(oldL,newL)=>{ if(!oldL.length) return ''; const key=p=>p.name.toLowerCase(); const om=new Map(oldL.map(p=>[key(p),p])); const nm=new Map(newL.map(p=>[key(p),p])); const f=n=>n.split(' ')[0]; const out=[]; newL.forEach(p=>{ const o=om.get(key(p)); if(!o) out.push('+'+f(p.name)); else if(o.start!==p.start||o.finish!==p.finish||o.team!==p.team) out.push('~'+f(p.name)); }); oldL.forEach(p=>{ if(!nm.has(key(p))) out.push('-'+f(p.name)); }); return out.length?' (changed since last time: '+out.slice(0,8).join(' ')+(out.length>8?' ...':'')+')':' (no change)'; };
+  const put=(k,list)=>{ S.days[k]=S.days[k]||newDay(); const d=S.days[k]; const dt=(mode==='replace'||dates.length)?diffTxt(d.people,list):''; snapshot(d); if(mode==='replace'||dates.length){ d.people=list; d.removed=[]; d.log=[]; } else d.people=d.people.concat(list); addLog(d,'Roster imported ('+list.length+' people).'); remember(d); msg.push(dateLabel(k).dow.slice(0,3)+' '+dateLabel(k).dmy+': '+list.length+' people'+dt); };
   if(dates.length){ dates.forEach(k=>put(k,r.byDate[k])); S.selected=dates.includes(todayKey())?todayKey():dates.sort()[0]; if(r.undated.length) msg.push(r.undated.length+' rows before any date line were ignored'); }
   else put(S.selected,r.undated);
   if(r.skipped.length) msg.push(r.skipped.length+' row(s) could not be read: '+r.skipped.slice(0,3).join(' | '));
+  if(!S.dataSince) S.dataSince=Date.now();
   save(); render(); alert('Roster read.\n'+msg.join('\n'));
 }
 async function importPdf(inp){
@@ -730,7 +758,7 @@ function setPmFrom(v){ const t=parseTime(v); if(t==null){alert('Could not read t
 function doPrint(){ if(S.tab!=='sheet'){S.tab='sheet';render();} setTimeout(()=>window.print(),80); }
 function backup(){
   const blob=new Blob([JSON.stringify(S)],{type:'application/json'}); const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob); a.download='crew-allocation-backup-'+new Date().toISOString().slice(0,10)+'.json'; a.click();
+  S.lastBackup=Date.now(); save(); a.href=URL.createObjectURL(blob); a.download='crew-allocation-backup-'+new Date().toISOString().slice(0,10)+'.json'; a.click();
 }
 function restore(inp){
   const f=inp.files[0]; if(!f) return; const rd=new FileReader();
