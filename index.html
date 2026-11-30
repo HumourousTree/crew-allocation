@@ -248,24 +248,51 @@ function parseRosterText(text){
 /* ---------- changes to the roster ---------- */
 function findStaffFull(name,staff){
   const n=String(name).trim().toLowerCase();
-  return staff.find(s=>s.toLowerCase()===n)||staff.find(s=>s.toLowerCase().split(/\s+/)[0]===n)||null;
+  return staff.find(s=>s.toLowerCase()===n)||(()=>{ const pre=staff.filter(s=>s.toLowerCase().startsWith(n+' ')); return pre.length===1?pre[0]:null; })()||staff.find(s=>s.toLowerCase().split(/\s+/)[0]===n)||null;
+}
+function addDays(key,n){ const [y,m,d]=key.split('-').map(Number); const t=new Date(y,m-1,d+n); return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate()); }
+const isVacant=p=>/^vacant\b/i.test((p&&p.name)||'');
+const TEAM_WORDS=[['sales',/\b(sales|tills?|cashier|front)\b/],['kitchen',/\b(kitchen|cooks?)\b/],['line',/\b(line|fries)\b/],['server',/\b(server|delivery|b&t)\b/],['mgr',/\b(manager|shift leader|sl)\b/]];
+function hintFrom(low){
+  let team=null; for(const [k,re] of TEAM_WORDS){ if(re.test(low)){team=k;break;} }
+  const tm=low.match(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b/);
+  return {team,start:tm?parseTime(tm[0].replace(/\s+/g,'')):null};
+}
+function vacantMatches(day,hint){
+  let c=day.people.filter(isVacant);
+  if(c.length>1&&hint){ let f=c; if(hint.team) f=f.filter(p=>sectionOf(p.team)===hint.team); if(hint.start!=null&&f.length>1){ const g=f.filter(p=>p.start===hint.start); if(g.length) f=g; } if(f.length) c=f; }
+  return c;
+}
+/* find the roster entry a change is about. A person who is covering someone can be found by the
+   name of the person they replaced (so "Lucero instead" replaces Paulina's cover of the Vacant shift). */
+function resolvePerson(day,name,pref,hint){
+  const n=String(name).toLowerCase();
+  let c=/^vacant/.test(n)?vacantMatches(day,hint):day.people.filter(p=>p.name.toLowerCase()===n);
+  if(!c.length) c=day.people.filter(p=>p.coveredFor&&p.coveredFor.toLowerCase()===n);
+  if(c.length>1){ const cov=c.filter(p=>p.coveredFor),own=c.filter(p=>!p.coveredFor); c=(pref==='cover'&&cov.length)?[cov[cov.length-1]]:(own.length?own:c); }
+  return c[0]||null;
 }
 function opRemove(day,id){
-  const i=day.people.findIndex(p=>p.id===id); if(i<0) return null;
-  const p=day.people[i]; day.people.splice(i,1); (day.removed=day.removed||[]).push({name:p.name,start:p.start,finish:p.finish,team:p.team});
+  const i=day.people.findIndex(p=>p.id===id); if(i<0) return null; const p=day.people[i];
+  if(p.coveredFor){
+    if(/^vacant/i.test(p.coveredFor)){ day.people.splice(i,1,{id:uid(),name:'Vacant',start:p.start,finish:p.finish,team:p.team,changed:true}); return p.name+' is no longer covering. The shift ('+fmtShift(p)+', '+p.team+') is Vacant again.'; }
+    day.people.splice(i,1); (day.removed=day.removed||[]).push({name:p.coveredFor,start:p.start,finish:p.finish,team:p.team});
+    return p.name+' is no longer covering '+p.coveredFor+'. The shift ('+fmtShift(p)+', '+p.team+') is open again.';
+  }
+  day.people.splice(i,1); (day.removed=day.removed||[]).push({name:p.name,start:p.start,finish:p.finish,team:p.team});
   return p.name+' is unavailable. Removed from '+fmtShift(p)+'.';
 }
 function opCover(day,absentId,coverName,staff){
   const i=day.people.findIndex(p=>p.id===absentId); if(i<0||!String(coverName).trim()) return null;
   const a=day.people[i]; const full=findStaffFull(coverName,staff)||String(coverName).trim();
-  day.people.splice(i,1,{id:uid(),name:full,start:a.start,finish:a.finish,team:a.team,changed:true});
+  day.people.splice(i,1,{id:uid(),name:full,start:a.start,finish:a.finish,team:a.team,changed:true,coveredFor:a.coveredFor||a.name});
   return full+' is covering '+a.name+' ('+fmtShift(a)+', '+a.team+').';
 }
 function opCoverRemoved(day,absentName,coverName,staff){
   const rem=day.removed||[]; const i=rem.findIndex(r=>r.name.toLowerCase()===String(absentName).toLowerCase());
   if(i<0||!String(coverName).trim()) return null; const a=rem[i]; rem.splice(i,1);
   const full=findStaffFull(coverName,staff)||String(coverName).trim();
-  day.people.push({id:uid(),name:full,start:a.start,finish:a.finish,team:a.team,changed:true});
+  day.people.push({id:uid(),name:full,start:a.start,finish:a.finish,team:a.team,changed:true,coveredFor:a.name});
   return full+' is covering '+a.name+' ('+fmtShift(a)+', '+a.team+').';
 }
 function opSwap(day,idA,idB){
@@ -279,75 +306,146 @@ function opTimes(day,id,start,finish){
   const old=fmtShift(p); if(start!=null) p.start=start; if(finish!=null) p.finish=finish; p.changed=true;
   return p.name+' times changed: '+old+' to '+fmtShift(p)+'.';
 }
+/* one place that carries out a suggested change (used by the screen and by the message reader's own look-ahead) */
+function applyAction(day,a,staff){
+  const find=(n,pref)=>resolvePerson(day,n,pref,a.hint);
+  if(a.type==='remove'){ const p=find(a.a,a.pref); return p?opRemove(day,p.id):null; }
+  if(a.type==='cover'){ const p=find(a.a,a.pref); return p?opCover(day,p.id,a.b,staff):opCoverRemoved(day,a.a,a.b,staff); }
+  if(a.type==='swap'){ const p=find(a.a),q=find(a.b); return (p&&q)?opSwap(day,p.id,q.id):null; }
+  if(a.type==='times'){ const p=find(a.a); return p?opTimes(day,p.id,a.start,a.finish):null; }
+  return null;
+}
 
 /* ---------- reading chat messages (WhatsApp / WorkVivo) ---------- */
 const WA_RE=/^\[?\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?\]?\s*-?\s*([^:]+):\s*(.*)$/i;
-const UNAVAIL=/(can'?t|cannot|can not|won'?t be able|unable|not able|not available|unavailable|sick|unwell|won'?t make it|not coming|not working|dropping|drop my|give away|giving away|need(?:s)? the day off|day off)/i;
-const COVERV=/(cover(?:s|ing|ed)?\b|take(?:s|n)? over|taking over|(?:will|can|could|'ll) take(?: it)?\b|take(?:s)? it|(?:take|takes|taking|took) [\w' ]{0,12}shift|pick(?:s|ing|ed)?\s?up|replac(?:e|es|ed|ing)|instead of|in place of|fill(?:s|ing)? in|work(?:s|ing)? for)/i;
+const UNAVAIL=/(\bcan'?t\b|\bcannot\b|\bcan not\b|won'?t be able|\bunable\b|not able|not available|\bunavailable\b|\bsick\b|\bunwell\b|won'?t make it|not coming|not working|\bdropping\b|drop my|give away|giving away|need(?:s)? the day off|\bday off\b)/i;
+const NEG="(?:can'?t|cannot|can not|won'?t|couldn'?t|unable to|not able to)";
+const NEGCOVER=new RegExp("\\b"+NEG+"\\s+(?:cover|take(?: over)?|fill(?: in)?|pick ?up|replace|swap|do (?:it|that|this|the shift))\\b","i");
+const COVERV=/(cover(?:s|ing|ed)?\b|take(?:s|n)? over|taking over|(?:will|can|could|'ll) take(?: it)?\b|take(?:s)? it|(?:take|takes|taking|took) [\w' ]{0,12}shift|pick(?:s|ing|ed)?\s?up|replac(?:e|es|ed|ing)|instead of|in place of|fill(?:s|ing)? in|work(?:s|ing)? for|(?:will|can|could|'ll) do (?:it|that|this|the shift)|(?:will|can|could|'ll) fill)/i;
 const SWAPV=/\b(swap(?:s|ped|ping)?|switch(?:es|ed|ing)?|trad(?:e|es|ed|ing))\b/i;
+const VACANT_RE=/\b(vacant|vacancy|unfilled|uncovered|unassigned|(?:open|empty|spare)\s+(?:\w+\s+){0,2}?(?:shift|slot|spot|position))\b/i;
+const HEDGE=/\b(might|maybe|perhaps|possibly|not sure|not certain|if i can|i'?ll try|will try|let me check|will confirm|may be able|should be able|hopefully|i think i can|tbc|to be confirmed)\b/i;
+function isQuestion(text,low){
+  if(/\?[\s\W]*$/.test(text.trim())) return true;
+  return /^(?:can|could|does|do|is|are|would|will)\s+(?:anyone|any one|someone|somebody|anybody)\b|^(?:who|anyone|anybody|any chance|is there|does anybody|can anybody|could anybody)\b/.test(low.trim());
+}
+function dayMismatch(low,dayKey,todayKey){
+  if(!dayKey) return null; const [y,m,d]=dayKey.split('-').map(Number); const dow=new Date(y,m-1,d).getDay();
+  const label=DAYNAMES[dow]+' '+pad(d)+'/'+pad(m);
+  const abbr=['sun','mon','tue','wed','thu','fri','sat']; const found=[]; let mm; const re=/\b(sunday|monday|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|mon|sun)\b/g;
+  while((mm=re.exec(low))){ const w=mm[1]; if(w==='sat'||w==='sun') continue; const i=abbr.findIndex(x=>w.startsWith(x)); if(i>=0) found.push(i); }
+  if(found.length&&!found.includes(dow)) return 'This message mentions '+found.map(i=>DAYNAMES[i]).join('/')+' but the day selected is '+label+'.';
+  const dm=low.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/);
+  if(dm&&(+dm[1]!==d||MONTHS.indexOf(dm[2])!==m-1)) return 'This message mentions '+dm[0]+' but the day selected is '+label+'.';
+  if(todayKey){ let t=null; if(/\btomorrow\b/.test(low)) t=addDays(todayKey,1); else if(/\b(today|tonight)\b/.test(low)) t=todayKey;
+    if(t&&t!==dayKey) return 'This message says "'+(/\btomorrow\b/.test(low)?'tomorrow':'today')+'" but the day selected is '+label+'.'; }
+  return null;
+}
 
-function analyseMessages(raw,defaultSender,staff,dayPeople,dayRemoved){
-  dayRemoved=dayRemoved||[];
-  const actions=[];
+function analyseMessages(raw,defaultSender,staff,dayPeople,dayRemoved,opts){
+  opts=opts||{};
+  const sim={people:JSON.parse(JSON.stringify(dayPeople||[])),removed:JSON.parse(JSON.stringify(dayRemoved||[]))};
+  const staffN=staff.filter(s=>!/^vacant\b/i.test(s));
+  const actions=[]; let lastOpen=null;
   String(raw).split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach(line=>{
     let text=line,sender=defaultSender||'';
     let m=text.match(WA_RE);
     if(m){sender=m[1].trim();text=m[2];}
     else{ m=text.match(/^([A-Za-z][A-Za-z .'-]{1,30}):\s+(.+)$/); if(m){sender=m[1].trim();text=m[2];} }
-    const low=text.toLowerCase().replace(/[’`]/g,"'");
+    const low=text.toLowerCase().replace(/[\u2019`]/g,"'");
     if(!low.trim()) return;
-    const senderFull=sender?findStaffFull(sender,staff):null;
-    const rostered=n=>dayPeople.find(p=>p.name.toLowerCase()===String(n).toLowerCase());
-    // who is mentioned, in order
+    const base={source:line};
+    const none=(desc)=>actions.push({...base,type:'none',desc,warn:[],on:false});
+    if(isQuestion(text,low)){ none('Looks like a question, so no change suggested'); return; }
+    const senderFull=sender?findStaffFull(sender,staffN):null;
+    const exists=n=>!!resolvePerson(sim,n,null,null);
     const found=[];
-    staff.forEach(full=>{
+    staffN.forEach(full=>{
       const fw=full.split(/\s+/)[0].toLowerCase(); if(fw.length<3) return;
       const re=new RegExp("\\b"+fw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+"\\b","g"); let mm;
       while((mm=re.exec(low))) found.push({name:full,pos:mm.index,end:mm.index+fw.length,fw});
     });
-    // same first name shared by several staff: prefer the one on today's roster
     const cleaned=[];
     found.sort((a,b)=>a.pos-b.pos).forEach(f=>{
       if(cleaned.some(c=>c.pos===f.pos)){
         const prev=cleaned.find(c=>c.pos===f.pos);
-        if(!rostered(prev.name)&&rostered(f.name)) prev.name=f.name;
+        if(!exists(prev.name)&&exists(f.name)) prev.name=f.name;
         return;}
       cleaned.push({...f});
     });
     const iRe=/\b(i|i'll|i'm|i've|me|my)\b/g; let im;
     while((im=iRe.exec(low))){ if(senderFull&&!cleaned.some(c=>c.name===senderFull&&c.pos===im.index)) cleaned.push({name:senderFull,pos:im.index,end:im.index+1,fw:'i',self:true}); }
+    const vm=VACANT_RE.exec(low); if(vm) cleaned.push({name:'Vacant',pos:vm.index,end:vm.index+vm[0].length,fw:'vacant',virt:true});
     cleaned.sort((a,b)=>a.pos-b.pos);
-    // keep a person once (first mention) but remember positions
     const names=[]; cleaned.forEach(c=>{ if(!names.some(n=>n.name===c.name)) names.push(c); });
-    const base={source:line};
-    const cover=COVERV.exec(low), swap=SWAPV.exec(low), un=UNAVAIL.exec(low);
-    const mk=(o)=>{ const w=[];
-      if(o.type==='cover'||o.type==='remove'||o.type==='times'||o.type==='swap'){ const need=o.type==='swap'?[o.a,o.b]:[o.a]; need.forEach(n=>{ if(!rostered(n)&&!(o.type==='cover'&&n===o.a&&dayRemoved.some(r=>r.name===n))) w.push(n+' is not on the roster for this day.'); }); }
-      actions.push({...base,...o,warn:w,on:w.length===0}); };
-    if(swap&&names.length>=2){
-      mk({type:'swap',a:names[0].name,b:names[1].name,desc:names[0].name+' and '+names[1].name+' swap shifts'});
-    } else if(cover&&names.length>=2){
-      let absent,coverer;
-      if(un){ const before=names.filter(n=>n.pos<un.index); absent=(before.length?before[before.length-1]:names[0]); coverer=names.find(n=>n!==absent); }
-      else{
-        const poss=names.find(n=>low.slice(n.end,n.end+2)==="'s");
-        if(poss){absent=poss;coverer=names.find(n=>n!==poss);}
-        else if(/replaced by|covered by/.test(low)){absent=names[0];coverer=names[1];}
-        else{coverer=names[0];absent=names[1];}
+    const real=names.filter(n=>!n.virt); const vac=names.find(n=>n.virt);
+    let newName=null;
+    if(vm&&!real.length){ const w=(text.match(/^\s*([A-Z][a-z]{2,})\b/)||[])[1]; if(w&&!/^(The|Vacant|Can|Could|Will|Would|Who|Anyone|Please|Is|Are|Does|Open|Empty|Spare|Unfilled|Uncovered|Unassigned|Someone|Somebody)$/.test(w)){ newName=w; real.push({name:w,pos:0,end:w.length,fw:w.toLowerCase(),isNew:true}); } }
+    const hint=vm?hintFrom(low):null;
+    const cover=COVERV.exec(low), swap=SWAPV.exec(low), un=UNAVAIL.exec(low), neg=NEGCOVER.exec(low);
+    const dayW=dayMismatch(low,opts.dayKey,opts.todayKey);
+    const hedge=HEDGE.test(low);
+    const mk=(o,assume)=>{
+      const w=[]; if(hint) o.hint=hint;
+      const need=o.type==='swap'?[o.a,o.b]:[o.a];
+      need.forEach(n=>{ if(!exists(n)&&!(o.type==='cover'&&n===o.a&&sim.removed.some(r=>r.name===n))) w.push(n+' is not on the roster for this day.'); });
+      if(o.a==='Vacant'&&exists('Vacant')&&vacantMatches(sim,hint).length>1) w.push('There is more than one Vacant shift. Say which, for example "vacant sales shift" or "vacant 5:30pm shift".');
+      if(assume) w.push(assume);
+      if(newName&&(o.b===newName||o.a===newName)) w.push(newName+' is not in the staff list yet. Tick this only if the name is right.');
+      if(hedge) w.push('This sounds unsure. Tick it only once it is confirmed.');
+      if(dayW) w.push(dayW);
+      o.warn=w; o.on=w.length===0; actions.push({...base,...o});
+      const act=actions[actions.length-1];
+      if(act.on){
+        const tgt=(act.type==='remove')?resolvePerson(sim,act.a,act.pref,act.hint):null;
+        const r=applyAction(sim,act,staff);
+        if(!r){ act.on=false; act.warn.push('Could not be applied.'); }
+        else if(act.type==='remove') lastOpen={name:(tgt&&tgt.coveredFor)||act.a};
+        else if(act.type==='cover') lastOpen=null;
       }
-      mk({type:'cover',a:absent.name,b:coverer.name,desc:coverer.name+' covers '+absent.name+"'s shift"});
-    } else if(un&&names.length>=1){
-      mk({type:'remove',a:names[0].name,desc:names[0].name+' is unavailable'});
-    } else if(names.length===1||(names.length>=1&&senderFull)){
+    };
+    // someone who was covering says they can't after all
+    if(neg){
+      const who=real.find(n=>n.pos<neg.index)||real[0];
+      if(who){ const t=resolvePerson(sim,who.name,'cover',null); if(t&&t.coveredFor){ mk({type:'remove',pref:'cover',a:who.name,desc:who.name+' can no longer cover, so the shift is open again'}); return; } }
+      none((who?who.name:'Someone')+" says they can't take the shift. No change suggested."); return;
+    }
+    if(swap&&real.length>=2){
+      mk({type:'swap',a:real[0].name,b:real[1].name,desc:real[0].name+' and '+real[1].name+' swap shifts'});
+    } else if(cover&&real.length>=1&&(real.length>=2||vac||lastOpen||sim.people.some(isVacant))){
+      let absent,coverer,assume=null;
+      if(vac&&real.length>=1){ absent=vac; coverer=real[0]; }
+      else if(real.length>=2){
+        if(un){ const before=real.filter(n=>n.pos<un.index); absent=(before.length?before[before.length-1]:real[0]); coverer=real.find(n=>n!==absent); }
+        else{
+          const poss=real.find(n=>low.slice(n.end,n.end+2)==="'s");
+          if(poss){absent=poss;coverer=real.find(n=>n!==poss);}
+          else if(/replaced by|covered by/.test(low)){absent=real[0];coverer=real[1];}
+          else{coverer=real[0];absent=real[1];}
+        }
+      } else {
+        coverer=real[0];
+        if(lastOpen) absent={name:lastOpen.name};
+        else { absent={name:'Vacant'}; assume='There was no name for the shift, so this assumes the Vacant shift.'; }
+      }
+      const label=absent.name==='Vacant'?'the Vacant shift':absent.name+"'s shift";
+      const pref=(un&&sim.people.some(p=>p.coveredFor&&p.name===absent.name))?'cover':undefined;
+      mk({type:'cover',a:absent.name,b:coverer.name,pref,desc:coverer.name+' covers '+label},assume);
+    } else if(un&&real.length>=1){
+      mk({type:'remove',a:real[0].name,desc:real[0].name+' is unavailable'});
+    } else if(real.length===1||(real.length>=1&&senderFull)){
+      const rg=low.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\s*(?:to|-|\u2013|till|until)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\b/);
       const ms=low.match(/(?:start(?:ing)?|come in|coming in|in at|arrive|arriving)\s*(?:at|from)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\b/)||low.match(/from\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\s*(?:to|-|till|until)/);
       const mf=low.match(/(?:finish(?:ing)?|end(?:ing)?|until|till|leave|leaving|out at|close at|to)\s*(?:at)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\b/);
-      if(ms||mf){
-        const who=names[0].name; const p=rostered(who);
-        const st=ms?parseTime(ms[1]):null; const fi=mf?parseTime(mf[1],st!=null?st:(p?p.start:null)):null;
+      if(rg||ms||mf){
+        const who=real[0].name; const p=resolvePerson(sim,who,null,null);
+        let st=null,fi=null;
+        if(rg&&!/start|finish|come in|leave/.test(low)){ st=parseTime(rg[1]); fi=parseTime(rg[2],st); }
+        else { st=ms?parseTime(ms[1]):null; fi=mf?parseTime(mf[1],st!=null?st:(p?p.start:null)):null; }
         mk({type:'times',a:who,start:st,finish:fi,desc:who+' times: '+(st!=null?'start '+fmtClock(st)+' ':'')+(fi!=null?'finish '+fmtClock(fi):'')});
       }
     }
-    if(!actions.length||actions[actions.length-1].source!==line) actions.push({...base,type:'none',desc:'No roster change recognised',warn:[],on:false});
+    if(!actions.length||actions[actions.length-1].source!==line) none('No roster change recognised');
   });
   return actions;
 }
@@ -447,7 +545,7 @@ async function extractPdfText(buf){
   return out.join('\n');
 }
 
-if(typeof module!=='undefined') module.exports={extractPdfText,parseTime,fmtClock,fmtShift,breaksFor,sectionOf,buildAllocation,shortNames,checkDay,parseRosterText,opRemove,opCover,opCoverRemoved,opSwap,opTimes,analyseMessages,SECTIONS};
+if(typeof module!=='undefined') module.exports={extractPdfText,parseTime,fmtClock,fmtShift,breaksFor,sectionOf,buildAllocation,shortNames,checkDay,parseRosterText,opRemove,opCover,opCoverRemoved,opSwap,opTimes,analyseMessages,applyAction,resolvePerson,SECTIONS};
 </script>
 
 <div id="root"></div>
@@ -460,7 +558,7 @@ let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roste
 let storageOK=true;
 let lastAnalysis=[];
 
-const APP_VERSION='2026-12-01.1';
+const APP_VERSION='2026-12-01.2';
 const DEMO_TEXT=`Mon 30th Nov 2026 DEMO (made-up names)
 Alex Demo 7:30a 30 2:00p 6:00a Line
 Sam Sample 8:30a 2:30p 6:00a Sales
@@ -504,9 +602,9 @@ function newDay(){return {people:[],log:[],history:[],notes:''};}
 function day(){ return S.days[S.selected]||(S.days[S.selected]=newDay()); }
 function staffList(){
   const set=new Set(S.staff); Object.values(S.days).forEach(d=>d.people.forEach(p=>{if(p.name) set.add(p.name);}));
-  return [...set].sort();
+  return [...set].filter(n=>!/^vacant\b/i.test(n)).sort();
 }
-function remember(d){ d.people.forEach(p=>{ if(p.name&&!S.staff.includes(p.name)) S.staff.push(p.name); }); }
+function remember(d){ d.people.forEach(p=>{ if(p.name&&!/^vacant\b/i.test(p.name)&&!S.staff.includes(p.name)) S.staff.push(p.name); }); }
 function snapshot(d){ d.history.push(JSON.stringify({people:d.people,log:d.log,removed:d.removed||[]})); if(d.history.length>40) d.history.shift(); }
 function addLog(d,text){ d.log.push({ts:Date.now(),text}); }
 function dateLabel(key){ const [y,m,dd]=key.split('-').map(Number); const dt=new Date(y,m-1,dd); return {dow:DAYNAMES[dt.getDay()],dmy:pad(dd)+'/'+pad(m)+'/'+y}; }
@@ -630,9 +728,10 @@ function sheetHTML(key){
   const d=S.days[key]; const dl=dateLabel(key); const sn=shortNames(d.people,S.nick);
   const alloc=buildAllocation(d.people,S.settings.pmFrom);
   const cell=(p,half)=>{
-    if(!p) return `<td></td><td></td><td class="c"></td><td class="c"></td><td class="c"></td>`;
+    const pm=half==='PM'?'pmL':'';
+    if(!p) return `<td class="${pm}"></td><td></td><td class="c"></td><td class="c"></td><td class="c"></td>`;
     const b=breaksFor(p);
-    return `<td class="${p.changed?'changed':''}">${esc(sn[p.id])}</td><td class="c">${fmtShift(p)}</td><td class="c">${b.none?'/':b.r1}</td><td class="c">${b.unpaid}</td><td class="c">${b.r2}</td>`;
+    return `<td class="${((p.changed?'changed ':'')+pm).trim()}">${esc(sn[p.id])}</td><td class="c">${fmtShift(p)}</td><td class="c">${b.none?'/':b.r1}</td><td class="c">${b.unpaid}</td><td class="c">${b.r2}</td>`;
   };
   const head=(title,nameHead)=>`<tr><th class="sec">${title}</th><th>${nameHead||'Name'}</th><th>Shift time<br>(Start to end)</th><th>REST BREAK (10 min / 25 min)</th><th>UNPAID (30mins)</th><th>REST BREAK (10mins)</th><th class="pmL">${nameHead||'Name'}</th><th>Shift time<br>(Start to end)</th><th>REST BREAK (10 min / 25 min)</th><th>UNPAID (30mins)</th><th>REST BREAK (10mins)</th></tr>`;
   let t=`<table><colgroup><col style="width:9%"><col style="width:10%"><col style="width:10.5%"><col style="width:6%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:10%"><col style="width:10.5%"><col style="width:6%"><col style="width:5.5%"><col style="width:5.5%"></colgroup>
@@ -640,7 +739,7 @@ function sheetHTML(key){
   alloc.sections.forEach(s=>{
     t+=head(s.def.title,s.def.nameHead);
     s.rows.forEach(r=>{
-      t+=`<tr><td class="pos">${esc(r.label)}</td>${cell(r.AM,'AM')}${cell(r.PM,'PM').replace('<td','<td class="pmL"')}</tr>`;
+      t+=`<tr><td class="pos">${esc(r.label)}</td>${cell(r.AM,'AM')}${cell(r.PM,'PM')}</tr>`;
     });
   });
   t+='</tbody></table>';
@@ -732,24 +831,19 @@ window.addEventListener('afterprint',()=>{ document.body.classList.remove('print
 function loadDemo(){ const r=parseRosterText(DEMO_TEXT); const k=Object.keys(r.byDate)[0]; S.days[S.selected]=newDay(); S.days[S.selected].people=r.byDate[k]; addLog(S.days[S.selected],'Roster imported (demo, made-up names).'); save(); render(); }
 function importFile(inp){ const f=inp.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=()=>importPaste(rd.result); rd.readAsText(f); }
 function runAnalyse(){
-  const d=day(); lastAnalysis=analyseMessages(document.getElementById('msg').value,document.getElementById('sender').value,staffList(),d.people,d.removed);
+  const d=day(); lastAnalysis=analyseMessages(document.getElementById('msg').value,document.getElementById('sender').value,staffList(),d.people,d.removed,{dayKey:S.selected,todayKey:todayKey()});
   document.getElementById('suggs').innerHTML=suggHTML();
 }
 function applySuggestions(){
   const d=day(); snapshot(d); let n=0; const fails=[];
   lastAnalysis.forEach((a,i)=>{
     const cb=document.getElementById('sg'+i); if(!cb||!cb.checked) return;
-    const byName=nm=>d.people.find(p=>p.name.toLowerCase()===String(nm).toLowerCase());
-    let res=null;
-    if(a.type==='remove'){const p=byName(a.a); if(p) res=opRemove(d,p.id);}
-    else if(a.type==='cover'){const p=byName(a.a); res=p?opCover(d,p.id,a.b,staffList()):opCoverRemoved(d,a.a,a.b,staffList());}
-    else if(a.type==='swap'){const p=byName(a.a),q=byName(a.b); if(p&&q) res=opSwap(d,p.id,q.id);}
-    else if(a.type==='times'){const p=byName(a.a); if(p) res=opTimes(d,p.id,a.start,a.finish);}
+    const res=applyAction(d,a,staffList());
     if(res){addLog(d,res+' (from chat)');n++;} else fails.push(a.desc);
   });
   if(!n) d.history.pop();
   lastAnalysis=[]; remember(d); save(); render();
-  if(fails.length) alert('Could not apply: '+fails.join('; ')+'\n(the person was not on the roster)');
+  if(fails.length) alert('Could not apply: '+fails.join('; ')+'\n(that shift was not found on this day)');
 }
 function quick(fn){ const d=day(); snapshot(d); const r=fn(d); if(!r){d.history.pop();alert('Could not do that. Check the choices.');return;} addLog(d,r); remember(d); save(); render(); }
 function qUnavailable(){ quick(d=>opRemove(d,document.getElementById('q_un').value)); }
