@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily Crew Allocation</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f3f1ec;color:#222;font-size:14px}
+header.top{background:#222;color:#fff;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header.top h1{font-size:17px;margin:0 12px 0 0}
+button,.btn{font:inherit;padding:6px 12px;border:1px solid #888;background:#fff;border-radius:6px;cursor:pointer}
+button:hover{background:#eee}
+button.primary{background:#c8102e;color:#fff;border-color:#c8102e}
+.btn{display:inline-block;color:#222}
+.btn.primary{background:#c8102e;color:#fff;border-color:#c8102e}
+button.primary:hover{background:#a50d26}
+button.small{padding:2px 8px;font-size:12px}
+input,select,textarea{font:inherit;padding:5px 7px;border:1px solid #aaa;border-radius:5px;background:#fff}
+input.bad{border-color:#c8102e;background:#fde8ec}
+.datebox{display:flex;gap:6px;align-items:center}
+.tabs{display:flex;gap:4px;padding:10px 16px 0;border-bottom:2px solid #222;background:#f3f1ec;flex-wrap:wrap}
+.tab{padding:8px 16px;border:1px solid #bbb;border-bottom:none;border-radius:8px 8px 0 0;background:#e3e0d8;cursor:pointer}
+.tab.on{background:#fff;font-weight:600;border-color:#222}
+main{padding:16px;max-width:1150px}
+.card{background:#fff;border:1px solid #ccc;border-radius:8px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 8px}
+.muted{color:#666;font-size:12.5px}
+table.r{border-collapse:collapse;width:100%}
+table.r th,table.r td{border-bottom:1px solid #e2e2e2;padding:4px 5px;text-align:left}
+table.r th{font-size:12px;color:#555}
+table.r input{width:100%}
+.warn{background:#fff6d6;border:1px solid #e0c34a;border-radius:6px;padding:8px 12px;margin-bottom:10px}
+.ok{background:#e6f5e6;border:1px solid #7bb87b;border-radius:6px;padding:8px 12px;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.sugg{border:1px solid #ccc;border-radius:6px;padding:8px;margin:6px 0;background:#fafafa}
+.sugg.off{opacity:.6}
+.log li{margin:3px 0}
+textarea{width:100%;min-height:90px}
+
+/* ---------- the printable sheet ---------- */
+.sheetwrap{background:#fff;padding:10px;border:1px solid #ccc;overflow-x:auto}
+.sheet{width:190mm;margin:0 auto;font-family:Arial,Helvetica,sans-serif;font-size:8.5pt;color:#000}
+.sheet .hd{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:4px;font-weight:bold;font-size:12pt}
+.sheet .hd .t{font-size:14pt}
+.sheet table{border-collapse:collapse;width:100%;table-layout:fixed}
+.sheet td,.sheet th{border:1px solid #444;padding:1px 3px;height:5.6mm;overflow:hidden;white-space:nowrap;font-size:8.5pt}
+.sheet th{font-size:6pt;line-height:1.05;white-space:normal;height:7mm;text-align:center}
+.sheet th.sec{text-align:left;font-size:8.5pt;font-style:italic;font-weight:bold}
+.sheet th.ampm{font-size:9pt;background:#eee}
+.sheet td.pos{font-size:7.5pt}
+.sheet td.c{text-align:center}
+.sheet .pmL{border-left:3px double #000}
+.sheet .gap{height:0;border:0;padding:0}
+.sheet .bottom{display:flex;gap:10px;margin-top:6px}
+.sheet .notes{flex:1;border:1px solid #444;min-height:34mm;padding:3px;font-size:8pt;white-space:pre-wrap}
+.sheet .rules{width:100mm;font-size:6.5pt;table-layout:auto}
+.sheet .rules td,.sheet .rules th{height:auto;font-size:6.5pt;white-space:normal;text-align:center;padding:1px 2px}
+.sheet .foot{margin-top:4px;font-size:6.5pt;color:#555;display:flex;justify-content:space-between}
+.changed{font-weight:bold}
+
+#printall{display:none}
+.ver{font-size:11px;color:#bbb;margin-left:6px}
+.drop{border:2px dashed #c8102e;background:#fff5f6;padding:16px;border-radius:8px}
+@page{size:A4 portrait;margin:8mm}
+@media print{
+  body{background:#fff}
+  .no-print{display:none!important}
+  main{padding:0;max-width:none}
+  .sheetwrap{border:0;padding:0;overflow:visible}
+  .sheet{width:100%}
+  body.printall #root{display:none!important}
+  body.printall #printall{display:block}
+  #printall .sheet{break-after:page;page-break-after:always}
+  #printall .sheet:last-child{break-after:auto;page-break-after:auto}
+}
+</style>
+</head>
+<body>
+
+<script id="core">
+/* ====================== CORE LOGIC (no screen code) ====================== */
+const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+const DAYNAMES=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const TEAM_SUGGEST=['Restaurant Manager','Franchisee Shift Leader','Shift Leader','Head Cook','Franchisee Cook','Cook','Kitchen Hand','Line','TR Fries/Line','Fries','Sales','Server','B&T Delivery','TR Kitchen','TR Sales','TR Shift Leader'];
+const pad=n=>String(n).padStart(2,'0');
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Math.random().toString(36).slice(2,9);
+
+/* time text -> minutes since midnight. Accepts 7:30a, 7:30 am, 4pm, 16:00, 1630.
+   Without am/pm: 6-11 = morning, 12 = noon, 1-5 = afternoon. `after` (optional) forces a later time. */
+function parseTime(s,after){
+  if(s==null) return null;
+  s=String(s).trim().toLowerCase().replace(/\./g,'');
+  const m=s.match(/^(\d{1,2})(?::?(\d{2}))?\s*(a|p|am|pm)?$/);
+  if(!m) return null;
+  let h=+m[1],mi=m[2]?+m[2]:0; const ap=m[3];
+  if(mi>59||h>24) return null;
+  if(ap){
+    if(h>12) return null;
+    if(ap[0]==='p'&&h<12) h+=12;
+    if(ap[0]==='a'&&h===12) h=0;
+  } else if(h>=1&&h<=5) h+=12;
+  let t=h*60+mi;
+  if(!ap && after!=null && t<=after && t+720<=1800) t+=720;
+  return t;
+}
+function fmtClock(min){ if(min==null) return ''; const h=Math.floor(min/60)%24,m=min%60; return (h%12||12)+':'+pad(m)+' '+(h>=12?'pm':'am'); }
+function fmtShift(p){
+  if(p.start==null||p.finish==null) return '';
+  const a=Math.floor(p.start/60)%24,am=p.start%60,b=Math.floor(p.finish/60)%24,bm=p.finish%60;
+  return (a%12||12)+':'+pad(am)+'-'+(b%12||12)+':'+pad(bm)+(b>=12?'pm':'am');
+}
+function hoursOf(p){ return (p.start==null||p.finish==null)?0:(p.finish-p.start)/60; }
+
+/* Break rules, from the table printed at the bottom of the sheet.
+   Length = whole shift (start to end). Matches the hand-filled Tuesday sheet. */
+function breaksFor(p){
+  const h=hoursOf(p);
+  if(h<=4) return {r1:'',unpaid:'',r2:'',none:true};
+  if(h<=5) return {r1:'10',unpaid:'',r2:''};
+  if(h<=6) return {r1:'25',unpaid:'',r2:''};          // 10 + 15
+  if(h<=7.5) return {r1:'10',unpaid:'30',r2:''};
+  return {r1:'10',unpaid:'30',r2:'10'};
+}
+
+/* Team text -> which part of the sheet */
+function sectionOf(team){
+  const t=(team||'').toLowerCase().trim();
+  if(/^(tr\b|trainee|training)/.test(t)) return 'training';
+  if(/manager|shift leader|\bsl\b|\bmgr\b|restaurant|\bshift\b/.test(t)) return 'mgr';
+  if(/cook|kitchen/.test(t)) return 'kitchen';
+  if(/server|b&t|delivery/.test(t)) return 'server';
+  if(/sales|till|cashier|front/.test(t)) return 'sales';
+  if(/line|fries/.test(t)) return 'line';
+  return null;
+}
+function trainingKind(team){
+  const t=(team||'').toLowerCase();
+  if(/kitchen|cook/.test(t)) return 0;
+  if(/sales|till|cashier/.test(t)) return 2;
+  if(/\bsl\b|shift leader|manager/.test(t)) return 3;
+  return 1;
+}
+const SECTIONS=[
+  {key:'mgr',title:'Position',labels:['MGR / SL','MGR / SL'],route:p=>[0,1],extra:()=>'MGR / SL'},
+  {key:'kitchen',title:'Kitchen:',labels:['Cook 1','Cook 2','Kitchen hand'],route:p=>/hand/i.test(p.team)?[2]:[0,1],extra:i=>'Cook '+i},
+  {key:'line',title:'Line:',labels:['Line 1','Line 2','Line 3','Line 4','Line 5','Line 6','FRIES 1','FRIES 2'],
+    route:p=>(/fries/i.test(p.team)?[6,7]:[0,1,2,3,4,5]),extra:i=>'Line '+(i-1)},
+  {key:'sales',title:'Sales',labels:['Till #1','Till #2','Till #3'],route:p=>[0,1,2],extra:i=>'Till #'+(i+1)},
+  {key:'server',title:'Server',labels:['Server #1','B&T DEL'],route:p=>(/b&t|delivery|\bdel\b/i.test(p.team)?[1]:[0]),extra:i=>'Server #'+i},
+  {key:'training',title:'Training',nameHead:'Trainee',labels:['Kitchen','Line','Sales','SL'],route:p=>[trainingKind(p.team)],
+    extra:(i,p)=>['Kitchen','Line','Sales','SL'][trainingKind(p.team)]}
+];
+
+function buildAllocation(people,pmFrom){
+  const unassigned=[]; const bySec={};
+  SECTIONS.forEach(s=>bySec[s.key]={AM:[],PM:[]});
+  people.forEach(p=>{
+    const sec=sectionOf(p.team);
+    if(!sec||p.start==null||p.finish==null){unassigned.push(p);return;}
+    bySec[sec][p.start<pmFrom?'AM':'PM'].push(p);
+  });
+  const result=SECTIONS.map(def=>{
+    const used={AM:new Map(),PM:new Map()}; const extraLabel={}; let maxIdx=def.labels.length-1;
+    ['AM','PM'].forEach(h=>{
+      bySec[def.key][h].sort((a,b)=>a.start-b.start||String(a.name).localeCompare(b.name)).forEach(p=>{
+        let idx=def.route(p).find(i=>!used[h].has(i));
+        if(idx==null){ idx=def.labels.length; while(used[h].has(idx)) idx++; extraLabel[idx]=def.extra(idx,p); }
+        used[h].set(idx,p); if(idx>maxIdx) maxIdx=idx;
+      });
+    });
+    const rows=[]; for(let i=0;i<=maxIdx;i++) rows.push({label:def.labels[i]||extraLabel[i]||def.extra(i,{team:''}),AM:used.AM.get(i)||null,PM:used.PM.get(i)||null});
+    return {def,rows,extraRows:maxIdx+1-def.labels.length};
+  });
+  return {sections:result,unassigned};
+}
+
+/* Short display names; add surname initial if two people share a first name that day */
+function shortNames(people,nick){
+  nick=nick||{};
+  const parts=p=>String(p.name||'').trim().split(/\s+/);
+  const base={}; const count={};
+  people.forEach(p=>{const f=(parts(p)[0]||'').toLowerCase(); count[f]=(count[f]||0)+1;});
+  const cand={}; // first name + second-name initial where two people share a first name
+  people.forEach(p=>{ const w=parts(p); let n=w[0]||'?'; if(count[n.toLowerCase()]>1&&w.length>1) n+=' '+w[1][0].toUpperCase()+'.'; cand[p.id]=n; });
+  const c2={}; Object.values(cand).forEach(n=>c2[n]=(c2[n]||0)+1);
+  const out={};
+  people.forEach(p=>{ let n=cand[p.id]; const w=parts(p);
+    if(c2[n]>1&&w.length>2) n=w[0]+' '+w[w.length-1][0].toUpperCase()+'.';
+    out[p.id]=nick[p.name]||n; });
+  return out;
+}
+
+/* Warnings shown to the shift leader (not printed) */
+function checkDay(people,pmFrom){
+  const w=[]; const alloc=buildAllocation(people,pmFrom);
+  alloc.unassigned.forEach(p=>w.push((p.name||'(no name)')+': team "'+(p.team||'')+'" or the times not understood, so not placed on the sheet. Fix it on the Roster tab.'));
+  people.forEach(p=>{ if(/^vacant\b/i.test(p.name)) w.push('Vacant shift '+fmtShift(p)+' ('+p.team+'): nobody assigned yet. Use "Covered by" on the Changes tab when someone picks it up.'); });
+  alloc.sections.forEach(s=>{ if(s.extraRows>0) w.push(s.def.key[0].toUpperCase()+s.def.key.slice(1)+' section has more people than the normal rows, so extra rows were added.'); });
+  const by={}; people.forEach(p=>{const k=String(p.name||'').trim().toLowerCase(); if(k&&p.start!=null)(by[k]=by[k]||[]).push(p);});
+  Object.values(by).forEach(l=>{ if(l.length>1){ l.sort((a,b)=>a.start-b.start);
+    for(let i=1;i<l.length;i++){ if(l[i].start<l[i-1].finish) w.push(l[0].name+' has overlapping shifts.'); else w.push(l[0].name+' appears twice (split shift or cover). Check this is right.'); } } });
+  people.forEach(p=>{ if(p.start!=null&&p.finish!=null&&hoursOf(p)>12) w.push(p.name+' has a shift over 12 hours. Check the times.'); });
+  return w;
+}
+
+/* ---------- reading pasted roster text ---------- */
+const TIME_G=/\d{1,2}:\d{2}(?:\s?[ap]m?(?![a-z]))?/gi;
+function titleCase(s){return s.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());}
+function parseDateHeader(t){
+  let m=t.match(/(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})/i);
+  if(m) return m[3]+'-'+pad(MONTHS.indexOf(m[2].toLowerCase())+1)+'-'+pad(+m[1]);
+  m=t.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if(m) return m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]);
+  return null;
+}
+function parseRosterText(text){
+  const out={byDate:{},undated:[],skipped:[]}; let cur=null,prev=null,conts=0;
+  String(text).split(/\r?\n/).forEach(line=>{
+    const t=line.trim(); if(!t) return;
+    const times=[...t.matchAll(TIME_G)];
+    if(times.length<2){
+      const d=parseDateHeader(t);
+      if(d){cur=d; prev=null; if(!out.byDate[d]) out.byDate[d]=[]; return;}
+      // a team name that wrapped onto its own line ("Restaurant" / "Manager")
+      if(prev&&conts<2&&/^[A-Za-z][A-Za-z\/& ]{2,24}$/.test(t)&&t.split(/\s+/).length<=3&&!/^(name|start|breaks|finish|hours|team)\b/i.test(t)){ prev.team=(prev.team+' '+t).trim(); conts++; return; }
+      if(times.length===1) out.skipped.push(t);
+      return;
+    }
+    let name=t.slice(0,times[0].index).replace(/[\t,;|]+/g,' ').replace(/^[\W\d]+|[\W]+$/g,'').replace(/\s+/g,' ').trim();
+    if(!name){out.skipped.push(t);return;}
+    if(name===name.toUpperCase()) name=titleCase(name);
+    const start=parseTime(times[0][0]);
+    let finish=parseTime(times[1][0],start);
+    if(start==null||finish==null){out.skipped.push(t);return;}
+    if(finish<=start) finish+=1440;
+    let rest=t.slice(times[1].index+times[1][0].length);
+    rest=rest.replace(/^[\s,;|\t]*\d{1,2}:\d{2}\s?(?:[ap]m?(?![a-z]))?/i,'');
+    const team=rest.replace(/[\t,;|]+/g,' ').replace(/\s+/g,' ').trim();
+    const p={id:uid(),name,start,finish,team};
+    (cur?(out.byDate[cur]=out.byDate[cur]||[]):out.undated).push(p);
+    prev=p; conts=0;
+  });
+  return out;
+}
+
+/* ---------- changes to the roster ---------- */
+function findStaffFull(name,staff){
+  const n=String(name).trim().toLowerCase();
+  return staff.find(s=>s.toLowerCase()===n)||staff.find(s=>s.toLowerCase().split(/\s+/)[0]===n)||null;
+}
+function opRemove(day,id){
+  const i=day.people.findIndex(p=>p.id===id); if(i<0) return null;
+  const p=day.people[i]; day.people.splice(i,1); (day.removed=day.removed||[]).push({name:p.name,start:p.start,finish:p.finish,team:p.team});
+  return p.name+' is unavailable. Removed from '+fmtShift(p)+'.';
+}
+function opCover(day,absentId,coverName,staff){
+  const i=day.people.findIndex(p=>p.id===absentId); if(i<0||!String(coverName).trim()) return null;
+  const a=day.people[i]; const full=findStaffFull(coverName,staff)||String(coverName).trim();
+  day.people.splice(i,1,{id:uid(),name:full,start:a.start,finish:a.finish,team:a.team,changed:true});
+  return full+' is covering '+a.name+' ('+fmtShift(a)+', '+a.team+').';
+}
+function opCoverRemoved(day,absentName,coverName,staff){
+  const rem=day.removed||[]; const i=rem.findIndex(r=>r.name.toLowerCase()===String(absentName).toLowerCase());
+  if(i<0||!String(coverName).trim()) return null; const a=rem[i]; rem.splice(i,1);
+  const full=findStaffFull(coverName,staff)||String(coverName).trim();
+  day.people.push({id:uid(),name:full,start:a.start,finish:a.finish,team:a.team,changed:true});
+  return full+' is covering '+a.name+' ('+fmtShift(a)+', '+a.team+').';
+}
+function opSwap(day,idA,idB){
+  const a=day.people.find(p=>p.id===idA),b=day.people.find(p=>p.id===idB); if(!a||!b||a===b) return null;
+  const sa=[a.start,a.finish],sb=[b.start,b.finish];
+  [a.start,a.finish]=sb;[b.start,b.finish]=sa; a.changed=b.changed=true;
+  return a.name+' and '+b.name+' swapped shifts ('+a.name+' now '+fmtShift(a)+', '+b.name+' now '+fmtShift(b)+').';
+}
+function opTimes(day,id,start,finish){
+  const p=day.people.find(x=>x.id===id); if(!p) return null;
+  const old=fmtShift(p); if(start!=null) p.start=start; if(finish!=null) p.finish=finish; p.changed=true;
+  return p.name+' times changed: '+old+' to '+fmtShift(p)+'.';
+}
+
+/* ---------- reading chat messages (WhatsApp / WorkVivo) ---------- */
+const WA_RE=/^\[?\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?\]?\s*-?\s*([^:]+):\s*(.*)$/i;
+const UNAVAIL=/(can'?t|cannot|can not|won'?t be able|unable|not able|not available|unavailable|sick|unwell|won'?t make it|not coming|not working|dropping|drop my|give away|giving away|need(?:s)? the day off|day off)/i;
+const COVERV=/(cover(?:s|ing|ed)?\b|take(?:s|n)? over|taking over|(?:will|can|could|'ll) take(?: it)?\b|take(?:s)? it|(?:take|takes|taking|took) [\w' ]{0,12}shift|pick(?:s|ing|ed)?\s?up|replac(?:e|es|ed|ing)|instead of|in place of|fill(?:s|ing)? in|work(?:s|ing)? for)/i;
+const SWAPV=/\b(swap(?:s|ped|ping)?|switch(?:es|ed|ing)?|trad(?:e|es|ed|ing))\b/i;
+
+function analyseMessages(raw,defaultSender,staff,dayPeople,dayRemoved){
+  dayRemoved=dayRemoved||[];
+  const actions=[];
+  String(raw).split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach(line=>{
+    let text=line,sender=defaultSender||'';
+    let m=text.match(WA_RE);
+    if(m){sender=m[1].trim();text=m[2];}
+    else{ m=text.match(/^([A-Za-z][A-Za-z .'-]{1,30}):\s+(.+)$/); if(m){sender=m[1].trim();text=m[2];} }
+    const low=text.toLowerCase().replace(/[’`]/g,"'");
+    if(!low.trim()) return;
+    const senderFull=sender?findStaffFull(sender,staff):null;
+    const rostered=n=>dayPeople.find(p=>p.name.toLowerCase()===String(n).toLowerCase());
+    // who is mentioned, in order
+    const found=[];
+    staff.forEach(full=>{
+      const fw=full.split(/\s+/)[0].toLowerCase(); if(fw.length<3) return;
+      const re=new RegExp("\\b"+fw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+"\\b","g"); let mm;
+      while((mm=re.exec(low))) found.push({name:full,pos:mm.index,end:mm.index+fw.length,fw});
+    });
+    // same first name shared by several staff: prefer the one on today's roster
+    const cleaned=[];
+    found.sort((a,b)=>a.pos-b.pos).forEach(f=>{
+      if(cleaned.some(c=>c.pos===f.pos)){
+        const prev=cleaned.find(c=>c.pos===f.pos);
+        if(!rostered(prev.name)&&rostered(f.name)) prev.name=f.name;
+        return;}
+      cleaned.push({...f});
+    });
+    const iRe=/\b(i|i'll|i'm|i've|me|my)\b/g; let im;
+    while((im=iRe.exec(low))){ if(senderFull&&!cleaned.some(c=>c.name===senderFull&&c.pos===im.index)) cleaned.push({name:senderFull,pos:im.index,end:im.index+1,fw:'i',self:true}); }
+    cleaned.sort((a,b)=>a.pos-b.pos);
+    // keep a person once (first mention) but remember positions
+    const names=[]; cleaned.forEach(c=>{ if(!names.some(n=>n.name===c.name)) names.push(c); });
+    const base={source:line};
+    const cover=COVERV.exec(low), swap=SWAPV.exec(low), un=UNAVAIL.exec(low);
+    const mk=(o)=>{ const w=[];
+      if(o.type==='cover'||o.type==='remove'||o.type==='times'||o.type==='swap'){ const need=o.type==='swap'?[o.a,o.b]:[o.a]; need.forEach(n=>{ if(!rostered(n)&&!(o.type==='cover'&&n===o.a&&dayRemoved.some(r=>r.name===n))) w.push(n+' is not on the roster for this day.'); }); }
+      actions.push({...base,...o,warn:w,on:w.length===0}); };
+    if(swap&&names.length>=2){
+      mk({type:'swap',a:names[0].name,b:names[1].name,desc:names[0].name+' and '+names[1].name+' swap shifts'});
+    } else if(cover&&names.length>=2){
+      let absent,coverer;
+      if(un){ const before=names.filter(n=>n.pos<un.index); absent=(before.length?before[before.length-1]:names[0]); coverer=names.find(n=>n!==absent); }
+      else{
+        const poss=names.find(n=>low.slice(n.end,n.end+2)==="'s");
+        if(poss){absent=poss;coverer=names.find(n=>n!==poss);}
+        else if(/replaced by|covered by/.test(low)){absent=names[0];coverer=names[1];}
+        else{coverer=names[0];absent=names[1];}
+      }
+      mk({type:'cover',a:absent.name,b:coverer.name,desc:coverer.name+' covers '+absent.name+"'s shift"});
+    } else if(un&&names.length>=1){
+      mk({type:'remove',a:names[0].name,desc:names[0].name+' is unavailable'});
+    } else if(names.length===1||(names.length>=1&&senderFull)){
+      const ms=low.match(/(?:start(?:ing)?|come in|coming in|in at|arrive|arriving)\s*(?:at|from)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\b/)||low.match(/from\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\s*(?:to|-|till|until)/);
+      const mf=low.match(/(?:finish(?:ing)?|end(?:ing)?|until|till|leave|leaving|out at|close at|to)\s*(?:at)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)\b/);
+      if(ms||mf){
+        const who=names[0].name; const p=rostered(who);
+        const st=ms?parseTime(ms[1]):null; const fi=mf?parseTime(mf[1],st!=null?st:(p?p.start:null)):null;
+        mk({type:'times',a:who,start:st,finish:fi,desc:who+' times: '+(st!=null?'start '+fmtClock(st)+' ':'')+(fi!=null?'finish '+fmtClock(fi):'')});
+      }
+    }
+    if(!actions.length||actions[actions.length-1].source!==line) actions.push({...base,type:'none',desc:'No roster change recognised',warn:[],on:false});
+  });
+  return actions;
+}
+
+
+/* ---------- reading the roster PDF (Tanda export, printed from a browser) ---------- */
+async function pdfInflate(u8){
+  const ds=new DecompressionStream('deflate'); const w=ds.writable.getWriter(); w.write(u8); w.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+function pdfLatin1(u8,a,b){ let s=''; for(let i=a;i<b;i+=8192) s+=String.fromCharCode.apply(null,u8.subarray(i,Math.min(b,i+8192))); return s; }
+function pdfBalanced(txt,i){ // txt[i..] starts with '<<'; return the whole <<...>>
+  let d=0; for(let j=i;j<txt.length-1;j++){ if(txt[j]==='<'&&txt[j+1]==='<'){d++;j++;} else if(txt[j]==='>'&&txt[j+1]==='>'){d--;j++; if(d===0) return txt.slice(i,j+1);} }
+  return txt.slice(i);
+}
+function pdfCMap(txt){
+  const map={}; const hs=h=>{let r='';for(let i=0;i<h.length;i+=4) r+=String.fromCharCode(parseInt(h.substr(i,4),16));return r;};
+  for(const b of txt.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) for(const m of b[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) map[parseInt(m[1],16)]=hs(m[2]);
+  for(const b of txt.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) for(const m of b[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\[([^\]]*)\])/g)){
+    const lo=parseInt(m[1],16),hi=parseInt(m[2],16);
+    if(m[3]!==undefined){ const bn=parseInt(m[3],16),len=m[3].length; for(let c=lo;c<=hi;c++) map[c]=hs((bn+c-lo).toString(16).padStart(len,'0')); }
+    else [...m[4].matchAll(/<([0-9A-Fa-f]+)>/g)].forEach((a,i)=>map[lo+i]=hs(a[1]));
+  }
+  return map;
+}
+function pdfMul(m,n){return [m[0]*n[0]+m[1]*n[2],m[0]*n[1]+m[1]*n[3],m[2]*n[0]+m[3]*n[2],m[2]*n[1]+m[3]*n[3],m[4]*n[0]+m[5]*n[2]+n[4],m[4]*n[1]+m[5]*n[3]+n[5]];}
+function pdfRuns(txt,fonts){
+  const tok=/\/[^\s\/\[\]()<>{}%]*|<<|>>|<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\()])*\)|\[|\]|[-+]?(?:\d+\.?\d*|\.\d+)|[A-Za-z'"*]+/g;
+  let ctm=[1,0,0,1,0,0],stack=[],tm=[1,0,0,1,0,0],tlm=tm,font=null,run=null,dict=0,arr=null; const ops=[],runs=[];
+  const flush=()=>{ if(run&&run.t.trim()&&!(run.f&&run.f.icon)) runs.push({x:run.x,y:run.y,t:run.t}); run=null; };
+  const dec=(h)=>{ const hx=h.replace(/[<>\s]/g,''); let r=''; for(let i=0;i<hx.length;i+=4){ const c=parseInt(hx.substr(i,4),16); r+=(font&&font.map[c]!==undefined)?font.map[c]:''; } return r; };
+  const put=(t)=>{ if(!run){ run={x:tm[4]*ctm[0]+tm[5]*ctm[2]+ctm[4],y:tm[4]*ctm[1]+tm[5]*ctm[3]+ctm[5],t:'',f:font}; } run.t+=t; };
+  let m;
+  while((m=tok.exec(txt))){
+    const t=m[0];
+    if(t==='<<'){dict++;continue;} if(t==='>>'){dict--;continue;} if(dict>0) continue;
+    if(t==='['){arr=[];continue;}
+    if(t===']'){ ops.push(arr); arr=null; continue; }
+    let v;
+    if(t[0]==='/') v=t; else if(t[0]==='<') v={hex:t}; else if(t[0]==='(') v={str:t}; else if(/^[-+.\d]/.test(t)) v=parseFloat(t); else v=null;
+    if(v!==null){ (arr?arr:ops).push(v); continue; }
+    const o=ops.splice(0,ops.length); // operator t with operands o
+    switch(t){
+      case 'q': stack.push(ctm.slice()); break;
+      case 'Q': ctm=stack.pop()||ctm; break;
+      case 'cm': if(o.length>=6) ctm=pdfMul(o.slice(-6),ctm); break;
+      case 'BT': tm=tlm=[1,0,0,1,0,0]; flush(); break;
+      case 'ET': flush(); break;
+      case 'Tf': font=fonts[o[0]]||null; break;
+      case 'Tm': flush(); tm=tlm=o.slice(-6); break;
+      case 'Td': case 'TD': { const tx=o[o.length-2],ty=o[o.length-1]; tlm=pdfMul([1,0,0,1,tx,ty],tlm); tm=tlm; if(ty!==0) flush(); break; }
+      case 'Tj': if(o[0]&&o[0].hex) put(dec(o[0].hex)); break;
+      case 'TJ': (o[0]||[]).forEach(e=>{ if(e&&e.hex) put(dec(e.hex)); else if(typeof e==='number'&&e<-250) put(' '); }); break;
+      default: break;
+    }
+  }
+  flush(); return runs;
+}
+async function extractPdfText(buf){
+  const u8=new Uint8Array(buf); const s=pdfLatin1(u8,0,u8.length);
+  if(s.slice(0,5)!=='%PDF-') throw new Error('not a PDF');
+  const objs={}; const re=/(\d+)\s+(\d+)\s+obj\b/g; let m;
+  while((m=re.exec(s))){
+    const num=+m[1],bs=re.lastIndex; const e1=s.indexOf('endobj',bs); if(e1<0) break;
+    const st=s.indexOf('stream',bs);
+    if(st>=0&&st<e1){
+      let ds=st+6; if(s[ds]==='\r') ds++; if(s[ds]==='\n') ds++;
+      const dict=s.slice(bs,st); const lm=dict.match(/\/Length\s+(\d+)(?!\s+\d+\s+R)/);
+      let de=lm?ds+(+lm[1]):s.indexOf('endstream',ds); if(de<0) break;
+      objs[num]={dict,ds,de}; const ee=s.indexOf('endobj',de); re.lastIndex=(ee<0?de:ee+6);
+    } else { objs[num]={dict:s.slice(bs,e1)}; re.lastIndex=e1+6; }
+  }
+  const streamOf=async(n)=>{ const o=objs[n]; if(!o||o.ds==null) return ''; let d=u8.subarray(o.ds,o.de); if(/FlateDecode/.test(o.dict)) d=await pdfInflate(d); return pdfLatin1(d,0,d.length); };
+  const ref=(txt,key)=>{ const mm=txt.match(new RegExp(key+'\\s+(\\d+)\\s+\\d+\\s+R')); return mm?+mm[1]:null; };
+  const dictAfter=(txt,key)=>{ const i=txt.indexOf(key); if(i<0) return ''; let j=i+key.length; while(/\s/.test(txt[j])) j++; if(txt.slice(j,j+2)==='<<') return pdfBalanced(txt,j); const mm=txt.slice(j).match(/^(\d+)\s+\d+\s+R/); return mm&&objs[+mm[1]]?objs[+mm[1]].dict:''; };
+  // pages in order
+  const cat=Object.keys(objs).find(k=>/\/Type\s*\/Catalog/.test(objs[k].dict)); if(!cat) throw new Error('no catalog');
+  const pages=[]; const walk=(n)=>{ const d=objs[n]&&objs[n].dict; if(!d) return;
+    if(/\/Type\s*\/Pages\b/.test(d)){ const k=d.match(/\/Kids\s*\[([^\]]*)\]/); if(k) [...k[1].matchAll(/(\d+)\s+\d+\s+R/g)].forEach(x=>walk(+x[1])); }
+    else if(/\/Type\s*\/Page\b/.test(d)) pages.push(n); };
+  walk(ref(objs[cat].dict,'/Pages'));
+  const fontCache={}; let out=[];
+  for(const pn of pages){
+    const pd=objs[pn].dict; const res=dictAfter(pd,'/Resources'); const fd=dictAfter(res,'/Font'); const fonts={};
+    for(const f of fd.matchAll(/\/([\w+-]+)\s+(\d+)\s+\d+\s+R/g)){
+      const fn=+f[2]; if(!fontCache[fn]){ const fdict=objs[fn]?objs[fn].dict:''; const tu=ref(fdict,'/ToUnicode'); const bf=(fdict.match(/\/BaseFont\s*\/([\w+-]+)/)||[])[1]||'';
+        fontCache[fn]={map:tu?pdfCMap(await streamOf(tu)):{},icon:/icon/i.test(bf)}; }
+      fonts['/'+f[1]]=fontCache[fn];
+    }
+    let cs=[]; const cm=pd.match(/\/Contents\s*(?:\[([^\]]*)\]|(\d+)\s+\d+\s+R)/);
+    if(cm){ if(cm[1]) cs=[...cm[1].matchAll(/(\d+)\s+\d+\s+R/g)].map(x=>+x[1]); else cs=[+cm[2]]; }
+    let content=''; for(const c of cs) content+=await streamOf(c)+'\n';
+    const runs=pdfRuns(content,fonts).sort((a,b)=>b.y-a.y||a.x-b.x);
+    const lines=[]; runs.forEach(r=>{ const L=lines[lines.length-1]; if(L&&Math.abs(L.y-r.y)<=3) L.r.push(r); else lines.push({y:r.y,r:[r]}); });
+    out.push(lines.map(L=>L.r.sort((a,b)=>a.x-b.x).map(r=>r.t.trim()).join('\t')).join('\n'));
+  }
+  return out.join('\n');
+}
+
+if(typeof module!=='undefined') module.exports={extractPdfText,parseTime,fmtClock,fmtShift,breaksFor,sectionOf,buildAllocation,shortNames,checkDay,parseRosterText,opRemove,opCover,opCoverRemoved,opSwap,opTimes,analyseMessages,SECTIONS};
+</script>
+
+<div id="root"></div>
+<div id="printall"></div>
+
+<script id="ui">
+/* ====================== SCREEN CODE ====================== */
+const KEY='gyg_crew_allocation_v1';
+let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster'};
+let storageOK=true;
+let lastAnalysis=[];
+
+const APP_VERSION='2026-11-30.1';
+const DEMO_TEXT=`Mon 30th Nov 2026 DEMO (made-up names)
+Alex Demo 7:30a 30 2:00p 6:00a Line
+Sam Sample 8:30a 2:30p 6:00a Sales
+Jo Example 7:00a 30 3:00p 7:30a Restaurant
+Manager
+Pat Test 6:30a 30 1:00p 6:00a Franchisee Cook
+Robin Fake 10:00a30 5:30p 7:00a Franchisee Shift
+Leader
+Kim Placeholder 11:00a 4:30p 5:30a Franchisee Cook
+Lee Dummy 5:30p 10:30p 5:00a Franchisee Shift
+Leader
+Chris Mock 4:30p 9:30p 5:00a Line
+Dana Trial 5:00p 10:30p 5:30a Line
+Vacant 5:30p 10:30p 5:00a Sales
+Ash Demo 5:30p 10:30p 5:00a TR Fries/Line`;
+function todayKey(){ const t=new Date(); return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate()); }
+
+function load(){
+  try{ const raw=localStorage.getItem(KEY); if(raw){ const d=JSON.parse(raw); S=Object.assign(S,d); } }catch(e){storageOK=false;}
+  S.nick=S.nick||{}; S.staff=S.staff||[];
+  if(!S.selected||!S.days[S.selected]){ const ks=Object.keys(S.days).sort(); S.selected=ks.length?(ks.includes(todayKey())?todayKey():ks[0]):todayKey(); S.days[S.selected]=S.days[S.selected]||newDay(); }
+}
+function save(){ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){storageOK=false;} }
+function newDay(){return {people:[],log:[],history:[],notes:''};}
+function day(){ return S.days[S.selected]||(S.days[S.selected]=newDay()); }
+function staffList(){
+  const set=new Set(S.staff); Object.values(S.days).forEach(d=>d.people.forEach(p=>{if(p.name) set.add(p.name);}));
+  return [...set].sort();
+}
+function remember(d){ d.people.forEach(p=>{ if(p.name&&!S.staff.includes(p.name)) S.staff.push(p.name); }); }
+function snapshot(d){ d.history.push(JSON.stringify({people:d.people,log:d.log,removed:d.removed||[]})); if(d.history.length>40) d.history.shift(); }
+function addLog(d,text){ d.log.push({ts:Date.now(),text}); }
+function dateLabel(key){ const [y,m,dd]=key.split('-').map(Number); const dt=new Date(y,m-1,dd); return {dow:DAYNAMES[dt.getDay()],dmy:pad(dd)+'/'+pad(m)+'/'+y}; }
+function shiftDate(key,n){ const [y,m,d]=key.split('-').map(Number); const dt=new Date(y,m-1,d+n); return dt.getFullYear()+'-'+pad(dt.getMonth()+1)+'-'+pad(dt.getDate()); }
+
+function setTab(t){S.tab=t;save();render();}
+function setDate(k){ if(!k) return; S.selected=k; S.days[k]=S.days[k]||newDay(); save(); render(); }
+
+/* ---------- rendering ---------- */
+function render(){
+  const d=day(); const dl=dateLabel(S.selected);
+  const keys=Object.keys(S.days).sort();
+  let h='';
+  h+=`<header class="top no-print"><h1>Daily Crew Allocation<span class="ver">v${APP_VERSION}</span></h1>
+    <div class="datebox"><button onclick="setDate(shiftDate(S.selected,-1))">&lsaquo;</button>
+    <input type="date" id="datepick" value="${S.selected}" onchange="setDate(this.value)">
+    <button onclick="setDate(shiftDate(S.selected,1))">&rsaquo;</button>
+    <b>${dl.dow}</b></div>
+    <select onchange="setDate(this.value)" title="Days that have a roster">${keys.map(k=>`<option value="${k}" ${k===S.selected?'selected':''}>${dateLabel(k).dow.slice(0,3)} ${dateLabel(k).dmy} (${S.days[k].people.length})</option>`).join('')}</select>
+    <span style="flex:1"></span>
+    <button class="primary" onclick="doPrint()">Print this day</button>
+    <button class="primary" onclick="printWeek()">Print whole week</button>
+    <button onclick="backup()">Save backup</button>
+    <label class="btn">Restore backup<input type="file" accept=".json" style="display:none" onchange="restore(this)"></label>
+  </header>`;
+  if(!storageOK) h+=`<div class="warn no-print" style="margin:10px 16px">This browser is not letting the app remember data between visits. Use "Save backup" before closing, or open the file in Chrome or Edge.</div>`;
+  h+=`<div class="tabs no-print">${[['roster','1. Roster'],['changes','2. Changes'],['sheet','3. Daily sheet'],['help','Help']].map(t=>`<div class="tab ${S.tab===t[0]?'on':''}" onclick="setTab('${t[0]}')">${t[1]}</div>`).join('')}</div><main>`;
+  h+= S.tab==='roster'?rosterTab(d): S.tab==='changes'?changesTab(d): S.tab==='sheet'?sheetTab(d): helpTab();
+  h+='</main>';
+  h+=`<datalist id="teams">${TEAM_SUGGEST.map(t=>`<option value="${esc(t)}">`).join('')}</datalist><datalist id="staff">${staffList().map(t=>`<option value="${esc(t)}">`).join('')}</datalist>`;
+  document.getElementById('root').innerHTML=h;
+}
+
+function rosterTab(d){
+  const sorted=[...d.people].sort((a,b)=>(a.start??0)-(b.start??0));
+  const sn=shortNames(d.people,S.nick);
+  let h=`<div class="card drop"><h2>Step 1: load the week's roster</h2>
+  <div class="muted">Open the roster PDF exported from Tanda (the "Rosters Overview" file from the email). The whole week is read at once and every day gets its own roster.</div>
+  <div class="row"><label class="btn primary" style="padding:8px 16px">Choose roster PDF<input type="file" accept=".pdf,application/pdf" style="display:none" onchange="importPdf(this)"></label>
+  <span class="muted">Days loaded: ${Object.keys(S.days).filter(k=>S.days[k].people.length).length}</span></div></div>`;
+  h+=`<div class="card"><h2>Roster for ${dateLabel(S.selected).dow} ${dateLabel(S.selected).dmy}</h2>
+  <div class="muted">Type times like 7:30a, 4:30p, 4pm or 16:00. The team decides where the person goes on the sheet. Breaks are worked out automatically. "Name on sheet" is what gets printed; change it if you want a different short name.</div>
+  <table class="r"><thead><tr><th style="width:21%">Name</th><th style="width:12%">Name on sheet</th><th style="width:10%">Start</th><th style="width:10%">Finish</th><th>Team</th><th style="width:6%">Hours</th><th style="width:12%">Goes to</th><th style="width:4%"></th></tr></thead><tbody>`;
+  sorted.forEach(p=>{
+    const sec=sectionOf(p.team);
+    h+=`<tr><td><input value="${esc(p.name)}" onchange="editField('${p.id}','name',this.value)"></td>
+    <td><input value="${esc(sn[p.id])}" onchange="setNick('${p.id}',this.value)"></td>
+    <td><input value="${fmtClock(p.start)}" onchange="editField('${p.id}','start',this.value,this)"></td>
+    <td><input value="${fmtClock(p.finish)}" onchange="editField('${p.id}','finish',this.value,this)"></td>
+    <td><input list="teams" value="${esc(p.team)}" class="${sec?'':'bad'}" onchange="editField('${p.id}','team',this.value)"></td>
+    <td>${hoursOf(p).toFixed(1)}</td><td class="muted">${sec?(sec==='mgr'?'MGR / SL':sec[0].toUpperCase()+sec.slice(1))+' · '+(p.start<S.settings.pmFrom?'AM':'PM'):'<b style="color:#c8102e">unknown team</b>'}</td>
+    <td><button class="small" title="Remove from this day" onclick="delPerson('${p.id}')">✕</button></td></tr>`;
+  });
+  if(!sorted.length) h+=`<tr><td colspan="8" class="muted">Nobody on this day yet. Load the roster PDF above, or add people below.</td></tr>`;
+  h+=`</tbody></table>
+  <div class="row"><b>Add person:</b><input id="np_name" list="staff" placeholder="Name" style="width:200px"><input id="np_s" placeholder="Start" style="width:80px"><input id="np_f" placeholder="Finish" style="width:80px"><input id="np_t" list="teams" placeholder="Team" style="width:190px"><button onclick="addPerson()">Add</button></div></div>`;
+  h+=`<div class="card"><h2>PDF not reading? Paste the text instead</h2>
+  <div class="muted">Open the roster PDF, press Ctrl+A then Ctrl+C, and paste here. Or paste rows from Excel. Each row needs name, start, finish, team. Date lines such as "Mon 30th Nov 2026" start a new day.</div>
+  <textarea id="paste" placeholder="Luis Miguel Rodriguez Cortes   8:30a   2:30p   6:00a   Sales"></textarea>
+  <div class="row"><button class="primary" onclick="importPaste(document.getElementById('paste').value)">Read pasted text</button>
+  <label class="btn">Or open a .csv / .txt file<input type="file" accept=".csv,.txt,.tsv" style="display:none" onchange="importFile(this)"></label>
+  <label><input type="radio" name="mode" value="replace" checked> replace this day</label><label><input type="radio" name="mode" value="add"> add to this day</label>
+  <span style="flex:1"></span><button onclick="clearDay()">Clear this day</button></div></div>`;
+  return h;
+}
+
+function changesTab(d){
+  const ppl=[...d.people].sort((a,b)=>(a.start??0)-(b.start??0));
+  const opts=ppl.map(p=>`<option value="${p.id}">${esc(p.name)} (${fmtShift(p)})</option>`).join('');
+  let h=`<div class="card"><h2>Read a chat message</h2>
+  <div class="muted">Paste one or more messages from the WhatsApp group or WorkVivo, oldest first, then press Read. It suggests changes for the day selected at the top. Tick the ones that are right and apply. Later messages override earlier ones because they are applied in order.</div>
+  <textarea id="msg" placeholder="e.g.&#10;Jo: Alex can't make it Tuesday&#10;Sam: I can cover Alex shift"></textarea>
+  <div class="row">If a message has no name on it, who sent it: <input id="sender" list="staff" style="width:200px" placeholder="optional"><button class="primary" onclick="runAnalyse()">Read messages</button></div>
+  <div id="suggs">${suggHTML()}</div></div>`;
+  h+=`<div class="card"><h2>Quick changes (typed)</h2>
+  <div class="row"><b style="width:130px">Can't work</b><select id="q_un">${opts}</select><button onclick="qUnavailable()">Remove from the day</button></div>
+  <div class="row"><b style="width:130px">Covered by</b><select id="q_abs">${opts}</select> covered by <input id="q_cov" list="staff" placeholder="Name" style="width:200px"><button onclick="qCover()">Apply cover</button></div>
+  <div class="row"><b style="width:130px">Swap shifts</b><select id="q_a">${opts}</select> with <select id="q_b">${opts}</select><button onclick="qSwap()">Swap</button></div>
+  <div class="muted">Swapping with someone on a different day: on this day use "Covered by" for the other person, then go to their day and use "Covered by" the other way round. Time changes: edit the times on the Roster tab.</div></div>`;
+  h+=`<div class="card"><h2>Changes made on this day</h2><div class="row"><button onclick="undo()" ${d.history.length?'':'disabled'}>Undo last change</button></div>
+  <ul class="log">${d.log.slice().reverse().map(l=>`<li><span class="muted">${new Date(l.ts).toLocaleString('en-AU',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</span> ${esc(l.text)}</li>`).join('')||'<li class="muted">None yet.</li>'}</ul></div>`;
+  return h;
+}
+function suggHTML(){
+  if(!lastAnalysis.length) return '';
+  let h='<hr>';
+  lastAnalysis.forEach((a,i)=>{
+    h+=`<div class="sugg ${a.type==='none'?'off':''}"><label>${a.type==='none'?'':`<input type="checkbox" id="sg${i}" ${a.on?'checked':''}> `}<b>${esc(a.desc)}</b></label><div class="muted">“${esc(a.source)}”</div>${a.warn.map(w=>`<div style="color:#a05a00">⚠ ${esc(w)}</div>`).join('')}</div>`;
+  });
+  const n=lastAnalysis.filter(a=>a.type!=='none').length;
+  if(n) h+=`<button class="primary" onclick="applySuggestions()">Apply ticked changes</button>`;
+  else h+='<div class="muted">Nothing recognised. Use the quick changes below instead.</div>';
+  return h;
+}
+
+function sheetTab(d){
+  const warns=checkDay(d.people,S.settings.pmFrom);
+  let h=`<div class="no-print">`;
+  if(warns.length) h+=`<div class="warn"><b>Check before printing:</b><ul style="margin:4px 0 0 18px;padding:0">${warns.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`;
+  else h+=`<div class="ok">Everything placed. Ready to print.</div>`;
+  h+=`<div class="card"><div class="row"><button class="primary" onclick="doPrint()">Print this day</button><button class="primary" onclick="printWeek()">Print whole week (one page per day)</button>
+  <span class="muted">In the print window choose A4, portrait, and turn off "Headers and footers".</span></div>
+  <div class="row">Shifts starting at or after <input id="pmfrom" value="${fmtClock(S.settings.pmFrom)}" style="width:90px" onchange="setPmFrom(this.value)"> go in the PM side.</div>
+  <div class="row" style="align-items:flex-start"><b>Extra notes for the sheet:</b><textarea id="notes" style="flex:1;min-height:50px" onchange="day().notes=this.value;save();render()">${esc(d.notes)}</textarea></div></div></div>`;
+  h+=`<div class="sheetwrap">${sheetHTML(S.selected)}</div>`;
+  return h;
+}
+
+function sheetHTML(key){
+  const d=S.days[key]; const dl=dateLabel(key); const sn=shortNames(d.people,S.nick);
+  const alloc=buildAllocation(d.people,S.settings.pmFrom);
+  const cell=(p,half)=>{
+    if(!p) return `<td></td><td></td><td class="c"></td><td class="c"></td><td class="c"></td>`;
+    const b=breaksFor(p);
+    return `<td class="${p.changed?'changed':''}">${esc(sn[p.id])}</td><td class="c">${fmtShift(p)}</td><td class="c">${b.none?'/':b.r1}</td><td class="c">${b.unpaid}</td><td class="c">${b.r2}</td>`;
+  };
+  const head=(title,nameHead)=>`<tr><th class="sec">${title}</th><th>${nameHead||'Name'}</th><th>Shift time<br>(Start to end)</th><th>REST BREAK (10 min / 25 min)</th><th>UNPAID (30mins)</th><th>REST BREAK (10mins)</th><th class="pmL">${nameHead||'Name'}</th><th>Shift time<br>(Start to end)</th><th>REST BREAK (10 min / 25 min)</th><th>UNPAID (30mins)</th><th>REST BREAK (10mins)</th></tr>`;
+  let t=`<table><colgroup><col style="width:9%"><col style="width:10%"><col style="width:10.5%"><col style="width:6%"><col style="width:5.5%"><col style="width:5.5%"><col style="width:10%"><col style="width:10.5%"><col style="width:6%"><col style="width:5.5%"><col style="width:5.5%"></colgroup>
+  <thead><tr><th colspan="6" class="ampm">AM</th><th colspan="5" class="ampm pmL">PM</th></tr></thead><tbody>`;
+  alloc.sections.forEach(s=>{
+    t+=head(s.def.title,s.def.nameHead);
+    s.rows.forEach(r=>{
+      t+=`<tr><td class="pos">${esc(r.label)}</td>${cell(r.AM,'AM')}${cell(r.PM,'PM').replace('<td','<td class="pmL"')}</tr>`;
+    });
+  });
+  t+='</tbody></table>';
+  const notesLines=[]; if(d.notes) notesLines.push(d.notes);
+  const changes=d.log.filter(l=>!/^Sample roster|^Roster (imported|pasted)|^Undo/.test(l.text)).map(l=>'• '+l.text);
+  if(changes.length) notesLines.push('Changes:\n'+changes.join('\n'));
+  if(alloc.unassigned.length) notesLines.push('NOT PLACED: '+alloc.unassigned.map(p=>p.name+' '+fmtShift(p)+' '+p.team).join('; '));
+  const rules=`<table class="rules"><tr><th>HOURS WORKED</th><th>REST BREAKS</th><th>LENGTH IN MIN</th><th>PAID/UNPAID</th><th>MEAL BREAK</th><th>LENGTH IN MIN</th><th>PAID/UNPAID</th></tr>
+   <tr><td>More than 4hrs up to 5hrs</td><td>1</td><td>10</td><td>PAID</td><td>NO</td><td>NO</td><td>NO</td></tr>
+   <tr><td>More than 5hrs up to 6hrs</td><td>2</td><td>10 + 15</td><td>PAID</td><td>NO</td><td>NO</td><td>NO</td></tr>
+   <tr><td>More than 6hrs up to 7.5hrs</td><td>1</td><td>10</td><td>PAID</td><td>1</td><td>30</td><td>UNPAID</td></tr>
+   <tr><td>More than 7.5hrs</td><td>2</td><td>10 + 10</td><td>PAID</td><td>1</td><td>30</td><td>UNPAID</td></tr></table>`;
+  return `<div class="sheet"><div class="hd"><span><small style="font-size:7pt;font-weight:normal">#</small> &nbsp;Day: ${dl.dow}</span><span class="t">Crew Allocation</span><span>Date: ${dl.dmy}</span></div>${t}
+  <div class="bottom"><div class="notes"><b><i>Notes:</i></b>\n${esc(notesLines.join('\n'))}</div>${rules}</div>
+  <div class="foot"><span>Generated ${new Date().toLocaleString('en-AU')}</span><span>Breaks calculated from shift length · v${APP_VERSION}</span></div></div>`;
+}
+
+function helpTab(){
+  return `<div class="card"><h2>How to use</h2><ol style="line-height:1.7">
+  <li><b>Roster tab:</b> press <b>Choose roster PDF</b> and pick the Tanda "Rosters Overview" PDF from the email. The whole week loads at once. If a PDF will not read, copy and paste its text instead.</li>
+  <li><b>Changes tab:</b> when someone can't work, swaps or covers, paste the chat message and press Read messages, or use the quick change boxes. Everything is logged and shown in the Notes box on the sheet. "Undo last change" steps back.</li>
+  <li><b>Daily sheet tab:</b> check the warnings (for example an unfilled "Vacant" shift), then press Print this day, or <b>Print whole week</b> for one page per day. It fills the AM / PM boxes, shift times, and break columns for you. People whose shift was changed that day show in bold.</li>
+  <li>Want to try it without real data? <button class="small" onclick="loadDemo()">Load a demo day</button> (made-up names, replaces the selected day).</li>
+  <li><b>Save backup</b> (top) makes a small file with everything. Use it to move between computers, and <b>Restore backup</b> to load it.</li></ol></div>
+  <div class="card"><h2>Rules the app follows</h2><ul style="line-height:1.6">
+  <li>Breaks come from the table on the sheet, using the full shift length (start to end): up to 4h none, over 4 to 5h one 10, over 5 to 6h 10+15 (shown as 25), over 6 to 7.5h 10 + 30 unpaid, over 7.5h 10 + 30 unpaid + second 10.</li>
+  <li>Team decides the section: Manager or Shift Leader to MGR/SL, Cook or Head Cook to Kitchen, Line to Line, "Fries" to FRIES, Sales to Tills, "TR…" to Training. People in each section are listed by start time.</li>
+  <li>AM or PM depends on start time (default: starting before 3:00 pm is AM). Change that on the Daily sheet tab.</li>
+  <li>Reading chat messages is a best guess based on names and words like "can't", "cover", "swap". It never changes anything until you tick and press Apply. It does not connect to WhatsApp or WorkVivo by itself.</li>
+  <li>Data stays in this browser on this computer only. Nothing is sent anywhere.</li></ul></div>`;
+}
+
+/* ---------- actions ---------- */
+function editField(id,f,val,el){
+  const d=day(); const p=d.people.find(x=>x.id===id); if(!p) return;
+  snapshot(d);
+  if(f==='start'||f==='finish'){
+    const t=parseTime(val,f==='finish'?p.start:null);
+    if(t==null){ d.history.pop(); alert('Could not read that time. Try 7:30a or 4:30p.'); render(); return; }
+    const old=fmtShift(p); p[f]=t; if(p.finish<=p.start) p.finish+=1440;
+    p.changed=true; addLog(d,p.name+' times changed: '+old+' to '+fmtShift(p)+'.');
+  } else if(f==='team'){ const old=p.team; p.team=val.trim(); if(old!==p.team) addLog(d,p.name+' team changed: '+old+' to '+p.team+'.'); }
+  else { const old=p.name; p.name=val.trim(); if(old!==p.name) addLog(d,'Name corrected: '+old+' to '+p.name+'.'); }
+  remember(d); save(); render();
+}
+function delPerson(id){ const d=day(); const p=d.people.find(x=>x.id===id); if(!p) return; if(!confirm('Remove '+p.name+' from this day?')) return; snapshot(d); d.people=d.people.filter(x=>x.id!==id); addLog(d,p.name+' removed from the roster.'); save(); render(); }
+function addPerson(){
+  const g=i=>document.getElementById(i).value.trim(); const d=day();
+  const name=g('np_name'),s=parseTime(g('np_s')),team=g('np_t'); let f=parseTime(g('np_f'),s);
+  if(!name||s==null||f==null||!team){alert('Fill in name, start, finish and team.');return;}
+  if(f<=s) f+=1440; snapshot(d);
+  const full=findStaffFull(name,staffList())||name;
+  d.people.push({id:uid(),name:full,start:s,finish:f,team,changed:true}); addLog(d,full+' added ('+fmtShift({start:s,finish:f})+', '+team+').'); remember(d); save(); render();
+}
+function clearDay(){ const d=day(); if(!d.people.length||!confirm('Clear everything for this day?')) return; snapshot(d); d.people=[]; d.log=[]; d.removed=[]; d.notes=''; save(); render(); }
+function importPaste(text){
+  const r=parseRosterText(text); const mode=(document.querySelector('input[name=mode]:checked')||{}).value||'replace';
+  const dates=Object.keys(r.byDate).filter(k=>r.byDate[k].length);
+  if(!dates.length&&!r.undated.length){alert('Nothing readable found. Each row needs a name, a start time and a finish time.');return;}
+  const target=dates.length?dates:[S.selected];
+  const edited=target.filter(k=>S.days[k]&&S.days[k].log.some(l=>!/^Roster imported|^Undo/.test(l.text)));
+  if(edited.length&&!confirm('These days already have manual changes (cover, swaps, edits): '+edited.map(k=>dateLabel(k).dmy).join(', ')+'.\nReading the roster again replaces them. Continue?')) return;
+  let msg=[];
+  const put=(k,list)=>{ S.days[k]=S.days[k]||newDay(); const d=S.days[k]; snapshot(d); if(mode==='replace'||dates.length){ d.people=list; d.removed=[]; d.log=[]; } else d.people=d.people.concat(list); addLog(d,'Roster imported ('+list.length+' people).'); remember(d); msg.push(dateLabel(k).dow.slice(0,3)+' '+dateLabel(k).dmy+': '+list.length+' people'); };
+  if(dates.length){ dates.forEach(k=>put(k,r.byDate[k])); S.selected=dates.includes(todayKey())?todayKey():dates.sort()[0]; if(r.undated.length) msg.push(r.undated.length+' rows before any date line were ignored'); }
+  else put(S.selected,r.undated);
+  if(r.skipped.length) msg.push(r.skipped.length+' row(s) could not be read: '+r.skipped.slice(0,3).join(' | '));
+  save(); render(); alert('Roster read.\n'+msg.join('\n'));
+}
+async function importPdf(inp){
+  const f=inp.files[0]; if(!f) return;
+  try{ const buf=await f.arrayBuffer(); const text=await extractPdfText(buf); inp.value=''; if(!/\d{1,2}:\d{2}/.test(text)) throw new Error('no roster text found'); importPaste(text); }
+  catch(e){ inp.value=''; alert('Could not read that PDF ('+(e.message||e)+').\nOpen it, press Ctrl+A then Ctrl+C, and paste it into the box further down this page.'); }
+}
+function setNick(id,val){ const d=day(); const p=d.people.find(x=>x.id===id); if(!p) return; val=val.trim(); const def=shortNames(d.people,{})[id]; if(!val||val===def) delete S.nick[p.name]; else S.nick[p.name]=val; save(); render(); }
+function weekKeys(key){ const [y,m,dd]=key.split('-').map(Number); const dow=(new Date(y,m-1,dd).getDay()+6)%7; const mon=shiftDate(key,-dow); return [0,1,2,3,4,5,6].map(i=>shiftDate(mon,i)); }
+function printWeek(){
+  const keys=weekKeys(S.selected).filter(k=>S.days[k]&&S.days[k].people.length);
+  if(!keys.length){alert('No days with a roster in this week yet.');return;}
+  const bad=keys.filter(k=>checkDay(S.days[k].people,S.settings.pmFrom).length).map(k=>dateLabel(k).dow.slice(0,3));
+  if(bad.length&&!confirm('Some days have warnings ('+bad.join(', ')+'), such as a Vacant shift. Print anyway?')) return;
+  document.getElementById('printall').innerHTML=keys.map(k=>sheetHTML(k)).join('');
+  document.body.classList.add('printall'); setTimeout(()=>window.print(),100);
+}
+window.addEventListener('afterprint',()=>{ document.body.classList.remove('printall'); const e=document.getElementById('printall'); if(e) e.innerHTML=''; });
+function loadDemo(){ const r=parseRosterText(DEMO_TEXT); const k=Object.keys(r.byDate)[0]; S.days[S.selected]=newDay(); S.days[S.selected].people=r.byDate[k]; addLog(S.days[S.selected],'Roster imported (demo, made-up names).'); save(); render(); }
+function importFile(inp){ const f=inp.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=()=>importPaste(rd.result); rd.readAsText(f); }
+function runAnalyse(){
+  const d=day(); lastAnalysis=analyseMessages(document.getElementById('msg').value,document.getElementById('sender').value,staffList(),d.people,d.removed);
+  document.getElementById('suggs').innerHTML=suggHTML();
+}
+function applySuggestions(){
+  const d=day(); snapshot(d); let n=0; const fails=[];
+  lastAnalysis.forEach((a,i)=>{
+    const cb=document.getElementById('sg'+i); if(!cb||!cb.checked) return;
+    const byName=nm=>d.people.find(p=>p.name.toLowerCase()===String(nm).toLowerCase());
+    let res=null;
+    if(a.type==='remove'){const p=byName(a.a); if(p) res=opRemove(d,p.id);}
+    else if(a.type==='cover'){const p=byName(a.a); res=p?opCover(d,p.id,a.b,staffList()):opCoverRemoved(d,a.a,a.b,staffList());}
+    else if(a.type==='swap'){const p=byName(a.a),q=byName(a.b); if(p&&q) res=opSwap(d,p.id,q.id);}
+    else if(a.type==='times'){const p=byName(a.a); if(p) res=opTimes(d,p.id,a.start,a.finish);}
+    if(res){addLog(d,res+' (from chat)');n++;} else fails.push(a.desc);
+  });
+  if(!n) d.history.pop();
+  lastAnalysis=[]; remember(d); save(); render();
+  if(fails.length) alert('Could not apply: '+fails.join('; ')+'\n(the person was not on the roster)');
+}
+function quick(fn){ const d=day(); snapshot(d); const r=fn(d); if(!r){d.history.pop();alert('Could not do that. Check the choices.');return;} addLog(d,r); remember(d); save(); render(); }
+function qUnavailable(){ quick(d=>opRemove(d,document.getElementById('q_un').value)); }
+function qCover(){ quick(d=>opCover(d,document.getElementById('q_abs').value,document.getElementById('q_cov').value,staffList())); }
+function qSwap(){ quick(d=>opSwap(d,document.getElementById('q_a').value,document.getElementById('q_b').value)); }
+function undo(){ const d=day(); if(!d.history.length) return; const s=JSON.parse(d.history.pop()); d.people=s.people; d.log=s.log; d.removed=s.removed||[]; addLog(d,'Undo: last change reversed.'); save(); render(); }
+function setPmFrom(v){ const t=parseTime(v); if(t==null){alert('Could not read that time.');render();return;} S.settings.pmFrom=t; save(); render(); }
+function doPrint(){ if(S.tab!=='sheet'){S.tab='sheet';render();} setTimeout(()=>window.print(),80); }
+function backup(){
+  const blob=new Blob([JSON.stringify(S)],{type:'application/json'}); const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download='crew-allocation-backup-'+new Date().toISOString().slice(0,10)+'.json'; a.click();
+}
+function restore(inp){
+  const f=inp.files[0]; if(!f) return; const rd=new FileReader();
+  rd.onload=()=>{ try{ const d=JSON.parse(rd.result); if(!d.days) throw 0; if(!confirm('Replace everything in this app with the backup?')) return; S=Object.assign(S,d); save(); render(); }catch(e){alert('That does not look like a backup file.');} };
+  rd.readAsText(f);
+}
+
+load(); render();
+</script>
+</body>
+</html>
