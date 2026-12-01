@@ -545,7 +545,20 @@ async function extractPdfText(buf){
   return out.join('\n');
 }
 
-if(typeof module!=='undefined') module.exports={extractPdfText,parseTime,fmtClock,fmtShift,breaksFor,sectionOf,buildAllocation,shortNames,checkDay,parseRosterText,opRemove,opCover,opCoverRemoved,opSwap,opTimes,analyseMessages,applyAction,resolvePerson,SECTIONS};
+/* ---------- notes extras: quote of the day, birthdays, reminders ---------- */
+const QUOTES=[
+ ["Easy does it. Finish the week strong.","Sunday service with a smile.","Thanks for a great week, team.","Keep it clean, keep it friendly, keep it moving.","One more push, then rest.","Proud of this crew."],
+ ["New week, clean slate. Let's make it a good one.","Start strong and the rest of the week follows.","Monday energy: smile, hustle, repeat.","Great teams are built on Monday mornings.","Small wins today make a big week.","Good vibes first, then the rush."],
+ ["Tuesday is for finding your rhythm.","Keep the line moving and the team smiling.","One order at a time, one smile at a time.","Teamwork turns a busy shift into a good one.","Fresh food, fast hands, friendly faces.","Steady and sharp: that's a Tuesday."],
+ ["Halfway there. Keep the energy up.","Midweek check: water, stretch, smile.","Hump day? More like high-five day.","Look out for each other today.","Good service is a team sport.","Keep calm and keep rolling."],
+ ["Nearly Friday. Finish strong.","Thursday is the warm-up for a big weekend.","Stay sharp, the rush is coming.","A kind word goes a long way on a busy shift.","Quality in every order, every time.","Teamwork makes the busy bits easy."],
+ ["Friday! Bring the energy, we've got this.","Big night ahead. Communicate, cover, celebrate.","Make someone's Friday better with a great meal.","Smile, hustle, high-five. Repeat.","The weekend starts with great service.","Busy is good. Busy together is better."],
+ ["Saturday rush: stay calm, stay kind, stay fast.","Great crews shine when it's busy.","Share the load and shout for help early.","Customers remember the smile.","Look after each other, it's a big one.","Hustle with heart."]];
+function dailyQuote(key){ const [y,m,d]=key.split('-').map(Number); const dow=new Date(y,m-1,d).getDay(); const doy=Math.floor((Date.UTC(y,m-1,d)-Date.UTC(y,0,0))/86400000); const a=QUOTES[dow]; return a[Math.floor(doy/7)%a.length]; }
+function birthdayLines(list,key){ const [y,m,d]=key.split('-').map(Number); return (list||[]).filter(b=>b&&b.d===d&&b.m===m&&b.name).map(b=>'Happy birthday '+b.name+'!'); }
+function reminderLines(list,key){ return (list||[]).filter(r=>r&&r.date===key&&r.text).map(r=>r.text); }
+
+if(typeof module!=='undefined') module.exports={dailyQuote,birthdayLines,reminderLines,extractPdfText,parseTime,fmtClock,fmtShift,breaksFor,sectionOf,buildAllocation,shortNames,checkDay,parseRosterText,opRemove,opCover,opCoverRemoved,opSwap,opTimes,analyseMessages,applyAction,resolvePerson,SECTIONS};
 </script>
 
 <div id="root"></div>
@@ -554,11 +567,11 @@ if(typeof module!=='undefined') module.exports={extractPdfText,parseTime,fmtCloc
 <script id="ui">
 /* ====================== SCREEN CODE ====================== */
 const KEY='gyg_crew_allocation_v1';
-let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster',lastBackup:0,dataSince:0};
+let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster',lastBackup:0,dataSince:0,birthdays:[],reminders:[]};
 let storageOK=true;
 let lastAnalysis=[];
 
-const APP_VERSION='2026-12-01.2';
+const APP_VERSION='2026-12-01.3';
 const DEMO_TEXT=`Mon 30th Nov 2026 DEMO (made-up names)
 Alex Demo 7:30a 30 2:00p 6:00a Line
 Sam Sample 8:30a 2:30p 6:00a Sales
@@ -578,7 +591,7 @@ function todayKey(){ const t=new Date(); return t.getFullYear()+'-'+pad(t.getMon
 
 function load(){
   try{ const raw=localStorage.getItem(KEY); if(raw){ const d=JSON.parse(raw); S=Object.assign(S,d); } }catch(e){storageOK=false;}
-  S.nick=S.nick||{}; S.staff=S.staff||[];
+  S.nick=S.nick||{}; S.staff=S.staff||[]; S.birthdays=S.birthdays||[]; S.reminders=(S.reminders||[]).filter(r=>r&&r.date>=shiftDate(todayKey(),-30));
   S.settings=Object.assign({pmFrom:15*60},S.settings||{});
   if(!S.dataSince&&Object.values(S.days).some(d=>d.people&&d.people.length)) S.dataSince=Date.now();
   goToday(true);
@@ -713,10 +726,28 @@ function sheetTab(d){
   <span class="muted">In the print window choose A4, portrait, and turn off "Headers and footers".</span></div>
   <div class="row">Shifts starting at or after <input id="pmfrom" value="${fmtClock(S.settings.pmFrom)}" style="width:90px" onchange="setPmFrom(this.value)"> go in the PM side.</div>
   <div class="row" style="align-items:flex-start"><b>Extra notes for the sheet:</b><textarea id="notes" style="flex:1;min-height:50px" onchange="day().notes=this.value;save();render()">${esc(d.notes)}</textarea></div></div></div>`;
+  h+=notesExtrasHTML();
   h+=coverageHTML(d);
   h+=`<div class="sheetwrap">${sheetHTML(S.selected)}</div>`;
   return h;
 }
+
+function notesExtrasHTML(){
+  const bd=(S.birthdays||[]).map((b,i)=>({b,i})).sort((x,y)=>x.b.m-y.b.m||x.b.d-y.b.d).map(o=>`<li>${esc(o.b.name)}: ${pad(o.b.d)}/${pad(o.b.m)} <button class="small" onclick="delBirthday(${o.i})">Remove</button></li>`).join('')||'<li class="muted">None added yet.</li>';
+  const rm=(S.reminders||[]).map((r,i)=>({r,i})).sort((x,y)=>x.r.date<y.r.date?-1:1).map(o=>{const l=dateLabel(o.r.date);return `<li>${l.dow.slice(0,3)} ${l.dmy}: ${esc(o.r.text)} <button class="small" onclick="delReminder(${o.i})">Remove</button></li>`;}).join('')||'<li class="muted">None added yet.</li>';
+  return `<div class="card no-print"><h2>Notes box extras</h2>
+  <div class="muted">These print in the Notes box on the sheet. When nothing else is in the Notes box, a quote of the day fills it.</div>
+  <div class="row"><label><input type="checkbox" ${S.settings.quote!==false?'checked':''} onchange="toggleQuote(this.checked)"> Show quote of the day when Notes is otherwise empty</label></div>
+  <div class="row" style="align-items:flex-start;gap:24px">
+   <div style="flex:1;min-width:240px"><b>Birthdays</b> (repeat every year)<div class="row"><input id="bdName" placeholder="Name" list="stafflist" style="width:140px"><input id="bdDate" placeholder="DD/MM" style="width:70px"><button class="small" onclick="addBirthday()">Add</button></div><ul style="margin:4px 0 0 18px;padding:0">${bd}</ul></div>
+   <div style="flex:1;min-width:240px"><b>Important info for a date</b><div class="row"><input type="date" id="rmDate" value="${S.selected}"><input id="rmText" placeholder="e.g. Delivery 2pm" style="flex:1;min-width:120px"><button class="small" onclick="addReminder()">Add</button></div><ul style="margin:4px 0 0 18px;padding:0">${rm}</ul></div></div>
+  <datalist id="stafflist">${staffList().map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>`;
+}
+function toggleQuote(on){ S.settings.quote=!!on; save(); render(); }
+function addBirthday(){ const n=document.getElementById('bdName').value.trim(), v=document.getElementById('bdDate').value.trim(); const m=v.match(/^(\d{1,2})[\/.-](\d{1,2})$/); if(!n||!m||+m[1]<1||+m[1]>31||+m[2]<1||+m[2]>12){ alert('Enter a name and a date like 14/03 (day/month).'); return; } S.birthdays.push({name:n,d:+m[1],m:+m[2]}); save(); render(); }
+function delBirthday(i){ S.birthdays.splice(i,1); save(); render(); }
+function addReminder(){ const dt=document.getElementById('rmDate').value, t=document.getElementById('rmText').value.trim(); if(!dt||!t){ alert('Pick a date and type the note.'); return; } S.reminders.push({date:dt,text:t}); save(); render(); }
+function delReminder(i){ S.reminders.splice(i,1); save(); render(); }
 
 function coverageHTML(d){
   const real=d.people.filter(p=>p.start!=null&&!/^vacant\b/i.test(p.name)); const counts=[]; let max=0;
@@ -743,10 +774,13 @@ function sheetHTML(key){
     });
   });
   t+='</tbody></table>';
-  const notesLines=[]; if(d.notes) notesLines.push(d.notes);
+  const notesLines=[]; const bd=birthdayLines(S.birthdays,key), rm=reminderLines(S.reminders,key);
+  if(bd.length) notesLines.push(bd.join('\n')); if(rm.length) notesLines.push(rm.join('\n'));
+  if(d.notes) notesLines.push(d.notes);
   const changes=d.log.filter(l=>!/^Sample roster|^Roster (imported|pasted)|^Undo/.test(l.text)).map(l=>'• '+l.text);
   if(changes.length) notesLines.push('Changes:\n'+changes.join('\n'));
   if(alloc.unassigned.length) notesLines.push('NOT PLACED: '+alloc.unassigned.map(p=>p.name+' '+fmtShift(p)+' '+p.team).join('; '));
+  if(S.settings.quote!==false&&!d.notes&&!changes.length&&!alloc.unassigned.length) notesLines.push('Quote of the day: '+dailyQuote(key));
   const rules=`<table class="rules"><tr><th>HOURS WORKED</th><th>REST BREAKS</th><th>LENGTH IN MIN</th><th>PAID/UNPAID</th><th>MEAL BREAK</th><th>LENGTH IN MIN</th><th>PAID/UNPAID</th></tr>
    <tr><td>More than 4hrs up to 5hrs</td><td>1</td><td>10</td><td>PAID</td><td>NO</td><td>NO</td><td>NO</td></tr>
    <tr><td>More than 5hrs up to 6hrs</td><td>2</td><td>10 + 15</td><td>PAID</td><td>NO</td><td>NO</td><td>NO</td></tr>
@@ -763,6 +797,7 @@ function helpTab(){
   <li><b>Roster tab:</b> press <b>Choose roster PDF</b> and pick the Tanda "Rosters Overview" PDF from the email. The whole week loads at once. If a PDF will not read, copy and paste its text instead.</li>
   <li><b>Changes tab:</b> when someone can't work, swaps or covers, paste the chat message and press Read messages, or use the quick change boxes. Everything is logged and shown in the Notes box on the sheet. "Undo last change" steps back.</li>
   <li><b>Daily sheet tab:</b> check the warnings (for example an unfilled "Vacant" shift), then press Print this day, or <b>Print whole week</b> for one page per day. It fills the AM / PM boxes, shift times, and break columns for you. People whose shift was changed that day show in bold.</li>
+  <li><b>Notes box:</b> changes, birthdays, important info for a date and any extra notes print in the Notes box on the sheet. When it would be empty, a quote of the day fills it. Set these up in <b>Notes box extras</b> on the Daily sheet tab.</li>
   <li>Want to try it without real data? <button class="small" onclick="loadDemo()">Load a demo day</button> (made-up names, replaces the selected day).</li>
   <li><b>Save backup</b> (top) makes a small file with everything. Use it to move between computers, and <b>Restore backup</b> to load it.</li></ol></div>
   <div class="card"><h2>Rules the app follows</h2><ul style="line-height:1.6">
