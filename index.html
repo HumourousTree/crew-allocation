@@ -115,9 +115,10 @@ function hoursOf(p){ return (p.start==null||p.finish==null)?0:(p.finish-p.start)
 
 /* Break rules, from the table printed at the bottom of the sheet.
    Length = whole shift (start to end). Matches the hand-filled Tuesday sheet. */
-function breaksFor(p){
+function breaksFor(p,opt){
   const h=hoursOf(p);
-  if(h<=4) return {r1:'',unpaid:'',r2:'',none:true};
+  /* Under 16s always get at least one 10 minute rest break, whatever the shift length (confirmed with management). */
+  if(h<=4) return (opt&&opt.u16&&h>0)?{r1:'10',unpaid:'',r2:''}:{r1:'',unpaid:'',r2:'',none:true};
   if(h<=5) return {r1:'10',unpaid:'',r2:''};
   if(h<=6) return {r1:'25',unpaid:'',r2:''};          // 10 + 15
   if(h<=7.5) return {r1:'10',unpaid:'30',r2:''};
@@ -567,11 +568,11 @@ if(typeof module!=='undefined') module.exports={dailyQuote,birthdayLines,reminde
 <script id="ui">
 /* ====================== SCREEN CODE ====================== */
 const KEY='gyg_crew_allocation_v1';
-let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster',lastBackup:0,dataSince:0,birthdays:[],reminders:[]};
+let S={days:{},staff:[],nick:{},settings:{pmFrom:15*60},selected:null,tab:'roster',lastBackup:0,dataSince:0,birthdays:[],reminders:[],under16:{}};
 let storageOK=true;
 let lastAnalysis=[];
 
-const APP_VERSION='2026-12-01.3';
+const APP_VERSION='2026-12-01.4';
 const DEMO_TEXT=`Mon 30th Nov 2026 DEMO (made-up names)
 Alex Demo 7:30a 30 2:00p 6:00a Line
 Sam Sample 8:30a 2:30p 6:00a Sales
@@ -591,7 +592,7 @@ function todayKey(){ const t=new Date(); return t.getFullYear()+'-'+pad(t.getMon
 
 function load(){
   try{ const raw=localStorage.getItem(KEY); if(raw){ const d=JSON.parse(raw); S=Object.assign(S,d); } }catch(e){storageOK=false;}
-  S.nick=S.nick||{}; S.staff=S.staff||[]; S.birthdays=S.birthdays||[]; S.reminders=(S.reminders||[]).filter(r=>r&&r.date>=shiftDate(todayKey(),-30));
+  S.nick=S.nick||{}; S.staff=S.staff||[]; S.birthdays=S.birthdays||[]; S.under16=S.under16||{}; S.reminders=(S.reminders||[]).filter(r=>r&&r.date>=shiftDate(todayKey(),-30));
   S.settings=Object.assign({pmFrom:15*60},S.settings||{});
   if(!S.dataSince&&Object.values(S.days).some(d=>d.people&&d.people.length)) S.dataSince=Date.now();
   goToday(true);
@@ -664,7 +665,7 @@ function rosterTab(d){
   <span class="muted">Days loaded: ${Object.keys(S.days).filter(k=>S.days[k].people.length).length}</span></div></div>`;
   h+=`<div class="card"><h2>Roster for ${dateLabel(S.selected).dow} ${dateLabel(S.selected).dmy}</h2>
   <div class="muted">Type times like 7:30a, 4:30p, 4pm or 16:00. The team decides where the person goes on the sheet. Breaks are worked out automatically. "Name on sheet" is what gets printed; change it if you want a different short name.</div>
-  <table class="r"><thead><tr><th style="width:21%">Name</th><th style="width:12%">Name on sheet</th><th style="width:10%">Start</th><th style="width:10%">Finish</th><th>Team</th><th style="width:6%">Hours</th><th style="width:12%">Goes to</th><th style="width:4%"></th></tr></thead><tbody>`;
+  <table class="r"><thead><tr><th style="width:21%">Name</th><th style="width:12%">Name on sheet</th><th style="width:10%">Start</th><th style="width:10%">Finish</th><th>Team</th><th style="width:6%">Hours</th><th style="width:7%" title="Under 16s always get at least a 10 minute break">Under 16</th><th style="width:12%">Goes to</th><th style="width:4%"></th></tr></thead><tbody>`;
   sorted.forEach(p=>{
     const sec=sectionOf(p.team);
     h+=`<tr><td><input value="${esc(p.name)}" onchange="editField('${p.id}','name',this.value)"></td>
@@ -672,10 +673,10 @@ function rosterTab(d){
     <td><input value="${fmtClock(p.start)}" onchange="editField('${p.id}','start',this.value,this)"></td>
     <td><input value="${fmtClock(p.finish)}" onchange="editField('${p.id}','finish',this.value,this)"></td>
     <td><input list="teams" value="${esc(p.team)}" class="${sec?'':'bad'}" onchange="editField('${p.id}','team',this.value)"></td>
-    <td>${hoursOf(p).toFixed(1)}</td><td class="muted">${sec?(sec==='mgr'?'MGR / SL':sec[0].toUpperCase()+sec.slice(1))+' · '+(p.start<S.settings.pmFrom?'AM':'PM'):'<b style="color:#c8102e">unknown team</b>'}</td>
+    <td>${hoursOf(p).toFixed(1)}</td><td style="text-align:center"><input type="checkbox" style="width:auto" ${S.under16[p.name]?'checked':''} onchange="setU16('${p.id}',this.checked)"></td><td class="muted">${sec?(sec==='mgr'?'MGR / SL':sec[0].toUpperCase()+sec.slice(1))+' · '+(p.start<S.settings.pmFrom?'AM':'PM'):'<b style="color:#c8102e">unknown team</b>'}</td>
     <td><button class="small" title="Remove from this day" onclick="delPerson('${p.id}')">✕</button></td></tr>`;
   });
-  if(!sorted.length) h+=`<tr><td colspan="8" class="muted">Nobody on this day yet. Load the roster PDF above, or add people below.</td></tr>`;
+  if(!sorted.length) h+=`<tr><td colspan="9" class="muted">Nobody on this day yet. Load the roster PDF above, or add people below.</td></tr>`;
   h+=`</tbody></table>
   <div class="row"><b>Add person:</b><input id="np_name" list="staff" placeholder="Name" style="width:200px"><input id="np_s" placeholder="Start" style="width:80px"><input id="np_f" placeholder="Finish" style="width:80px"><input id="np_t" list="teams" placeholder="Team" style="width:190px"><button onclick="addPerson()">Add</button></div></div>`;
   h+=`<div class="card"><h2>PDF not reading? Paste the text instead</h2>
@@ -761,7 +762,7 @@ function sheetHTML(key){
   const cell=(p,half)=>{
     const pm=half==='PM'?'pmL':'';
     if(!p) return `<td class="${pm}"></td><td></td><td class="c"></td><td class="c"></td><td class="c"></td>`;
-    const b=breaksFor(p);
+    const b=breaksFor(p,{u16:!!S.under16[p.name]});
     return `<td class="${((p.changed?'changed ':'')+pm).trim()}">${esc(sn[p.id])}</td><td class="c">${fmtShift(p)}</td><td class="c">${b.none?'/':b.r1}</td><td class="c">${b.unpaid}</td><td class="c">${b.r2}</td>`;
   };
   const head=(title,nameHead)=>`<tr><th class="sec">${title}</th><th>${nameHead||'Name'}</th><th>Shift time<br>(Start to end)</th><th>REST BREAK (10 min / 25 min)</th><th>UNPAID (30mins)</th><th>REST BREAK (10mins)</th><th class="pmL">${nameHead||'Name'}</th><th>Shift time<br>(Start to end)</th><th>REST BREAK (10 min / 25 min)</th><th>UNPAID (30mins)</th><th>REST BREAK (10mins)</th></tr>`;
@@ -797,6 +798,7 @@ function helpTab(){
   <li><b>Roster tab:</b> press <b>Choose roster PDF</b> and pick the Tanda "Rosters Overview" PDF from the email. The whole week loads at once. If a PDF will not read, copy and paste its text instead.</li>
   <li><b>Changes tab:</b> when someone can't work, swaps or covers, paste the chat message and press Read messages, or use the quick change boxes. Everything is logged and shown in the Notes box on the sheet. "Undo last change" steps back.</li>
   <li><b>Daily sheet tab:</b> check the warnings (for example an unfilled "Vacant" shift), then press Print this day, or <b>Print whole week</b> for one page per day. It fills the AM / PM boxes, shift times, and break columns for you. People whose shift was changed that day show in bold.</li>
+  <li><b>Under 16:</b> tick <b>Under 16</b> next to a person on the Roster tab. Under 16s always get at least a 10 minute break, even on a short shift. The tick stays with their name on every day and in backups.</li>
   <li><b>Notes box:</b> changes, birthdays, important info for a date and any extra notes print in the Notes box on the sheet. When it would be empty, a quote of the day fills it. Set these up in <b>Notes box extras</b> on the Daily sheet tab.</li>
   <li>Want to try it without real data? <button class="small" onclick="loadDemo()">Load a demo day</button> (made-up names, replaces the selected day).</li>
   <li><b>Save backup</b> (top) makes a small file with everything. Use it to move between computers, and <b>Restore backup</b> to load it.</li></ol></div>
@@ -852,6 +854,7 @@ async function importPdf(inp){
   try{ const buf=await f.arrayBuffer(); const text=await extractPdfText(buf); inp.value=''; if(!/\d{1,2}:\d{2}/.test(text)) throw new Error('no roster text found'); importPaste(text); }
   catch(e){ inp.value=''; alert('Could not read that PDF ('+(e.message||e)+').\nOpen it, press Ctrl+A then Ctrl+C, and paste it into the box further down this page.'); }
 }
+function setU16(id,on){ const p=day().people.find(x=>x.id===id); if(!p) return; if(on) S.under16[p.name]=true; else delete S.under16[p.name]; save(); render(); }
 function setNick(id,val){ const d=day(); const p=d.people.find(x=>x.id===id); if(!p) return; val=val.trim(); const def=shortNames(d.people,{})[id]; if(!val||val===def) delete S.nick[p.name]; else S.nick[p.name]=val; save(); render(); }
 function weekKeys(key){ const [y,m,dd]=key.split('-').map(Number); const dow=(new Date(y,m-1,dd).getDay()+6)%7; const mon=shiftDate(key,-dow); return [0,1,2,3,4,5,6].map(i=>shiftDate(mon,i)); }
 function printWeek(){
